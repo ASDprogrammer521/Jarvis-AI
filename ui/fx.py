@@ -5,11 +5,11 @@ import time
 
 import numpy as np
 from PyQt6.QtCore import (
-    QEasingCurve, QLineF, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
+    QEasingCurve, QLineF, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt,
     QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
+    QBrush, QColor, QCursor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRegion,
     QGradient, QPolygonF, QRadialGradient, QSurfaceFormat,
 )
 from PyQt6.QtWidgets import (
@@ -19,7 +19,8 @@ from PyQt6.QtWidgets import (
 import ui.geo as geo
 from ui import glholo
 from ui import models as objmodels
-from ui.theme import C, qcol, read_cfg
+from ui.theme import C, T, qcol, read_cfg
+from ui.polish import is_lite
 
 try:
     from PyQt6.QtOpenGLWidgets import QOpenGLWidget as _GLW
@@ -27,7 +28,6 @@ except Exception:
     _GLW = None
 
 GL_ENABLED = bool(_GLW is not None and read_cfg().get("hw_accel", True))
-
 
 
 def mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -137,14 +137,14 @@ class Backdrop(_BackdropBase):
             if not GL_ENABLED:
                 self.update()
             if forced or GL_ENABLED or self._tick_n % 2 == 0:
-                if now - self._cards_t > 2.0:                        # findChildren walks the whole widget tree: cache it
+                if now - self._cards_t > 2.0:
                     self._cards_t = now
                     self._cards = self.findChildren(GlassCard)
                 for c in self._cards:
                     try:
                         if c.isVisible():
                             c.update()
-                    except RuntimeError:                             # the card was deleted since the last refresh
+                    except RuntimeError:
                         self._cards_t = 0.0
 
     def _specs(self):
@@ -190,7 +190,7 @@ class Backdrop(_BackdropBase):
         if self.aurora:
             lite = bool(self.stage is not None and self.stage.lite)
             p.setPen(Qt.PenStyle.NoPen)
-            for i, spec in enumerate(self._specs()[:2 if lite else 3]):          # the 4th (dimmest) glow is barely visible
+            for i, spec in enumerate(self._specs()[:2 if lite else 3]):
                 col, cx, cy, r = self._blob(i, spec, W, H)
                 g = QRadialGradient(cx, cy, r)
                 g.setColorAt(0.0, qcol(col, 95))
@@ -206,7 +206,7 @@ class Backdrop(_BackdropBase):
         BW, BH = max(1, self.width()), max(1, self.height())
         t = self._t
         p.setPen(Qt.PenStyle.NoPen)
-        for x, y, d, ph in self._stars[:90]:                    # 90 of the 120 stars: same sky, 25 % fewer draws
+        for x, y, d, ph in self._stars[:90]:
             px = (x * BW + t * 6 * (0.3 + d)) % BW - ox
             py = (y * BH - t * 3 * d) % BH - oy
             if w is not None and not (-4 <= px <= w + 4 and -4 <= py <= h + 4):
@@ -257,7 +257,6 @@ class Backdrop(_BackdropBase):
             self._paint_software(e)
 
 
-
 class GlassCard(QWidget):
 
     def __init__(self, parent=None, radius: int = 22, tint: int = 150, accent: str | None = None):
@@ -266,6 +265,74 @@ class GlassCard(QWidget):
         self.tint = tint
         self.accent = accent
         self._bd: Backdrop | None = None
+        self._hv = 0.0
+        self._hp = QPointF(-999.0, -999.0)
+        self._hq = QPointF(-999.0, -999.0)
+        self._hz = None
+        self._hk = None
+        self._hr = None
+
+    def inner_radius(self, pad: float) -> float:
+        return T.nest(self.radius, pad)
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        if not is_lite():
+            self._glow(True)
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        if self._hz is not None:
+            self._glow(False)
+
+    def _glow(self, on: bool):
+        if self._hz is None:
+            self._hz = QVariantAnimation(self)
+            self._hz.setDuration(180)
+            self._hz.valueChanged.connect(self._glow_val)
+            self._hk = QTimer(self)
+            self._hk.setInterval(33)
+            self._hk.timeout.connect(self._follow)
+        self._hz.stop()
+        self._hz.setStartValue(self._hv)
+        self._hz.setEndValue(1.0 if on else 0.0)
+        self._hz.start()
+        if on:
+            self._hp = QPointF(self.mapFromGlobal(QCursor.pos()))
+            self._hq = QPointF(self._hp)
+            self._hk.start()
+
+    def _glow_val(self, v):
+        self._hv = float(v)
+        self._edge_update()
+        if self._hv <= 0.001 and self._hk is not None and not self.underMouse():
+            self._hk.stop()
+
+    def _follow(self):
+        tg = QPointF(self.mapFromGlobal(QCursor.pos()))
+        dx, dy = tg.x() - self._hp.x(), tg.y() - self._hp.y()
+        if abs(dx) < 0.4 and abs(dy) < 0.4:
+            return
+        self._hq = QPointF(self._hp)
+        self._hp = QPointF(self._hp.x() + dx * 0.38, self._hp.y() + dy * 0.38)
+        self._edge_update()
+
+    def _edge_update(self):
+        w, h = self.width(), self.height()
+        if w < 12 or h < 12:
+            return
+        key = (w, h)
+        if self._hr is None or self._hr[0] != key:
+            r = int(self.radius)
+            reg = QRegion(0, 0, w, h).subtracted(QRegion(3, 3, w - 6, h - 6))
+            for cx, cy in ((0, 0), (w - r, 0), (0, h - r), (w - r, h - r)):
+                reg = reg.united(QRegion(cx, cy, r, r))
+            self._hr = (key, reg)
+        reg = self._hr[1]
+        a, b = self._hp, self._hq
+        box = QRegion(QRect(int(a.x()) - 170, int(a.y()) - 170, 340, 340)).united(
+            QRegion(QRect(int(b.x()) - 170, int(b.y()) - 170, 340, 340)))
+        self.update(reg.intersected(box))
 
     def _find_bd(self):
         if self._bd is not None:
@@ -310,6 +377,13 @@ class GlassCard(QWidget):
         p.setPen(QPen(QBrush(bg), 1.1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
+        if self._hv > 0.01:
+            g = QRadialGradient(self._hp, 150)
+            g.setColorAt(0.0, qcol(C.PRI, int(235 * self._hv)))
+            g.setColorAt(0.55, qcol(C.PRI, int(70 * self._hv)))
+            g.setColorAt(1.0, qcol(C.PRI, 0))
+            p.setPen(QPen(QBrush(g), 1.7))
+            p.drawPath(path)
 
 
 class Toggle(QWidget):
@@ -317,12 +391,12 @@ class Toggle(QWidget):
 
     def __init__(self, checked: bool = False, parent=None):
         super().__init__(parent)
-        self.setFixedSize(48, 27)
+        self.setFixedSize(54, 33)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._on = bool(checked)
         self._k = 1.0 if self._on else 0.0
         self._an = QVariantAnimation(self)
-        self._an.setDuration(200)
+        self._an.setDuration(260)
         self._an.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._an.valueChanged.connect(self._set_k)
 
@@ -352,17 +426,30 @@ class Toggle(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        k = self._k
+        r = QRectF(3, 3.5, self.width() - 6, self.height() - 7)
+        rad = r.height() / 2
+        if k > 0.01 and not is_lite():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for w, a in ((6.0, 20), (3.5, 38)):
+                p.setPen(QPen(qcol(C.PRI, int(a * k)), w))
+                p.drawRoundedRect(r, rad, rad)
         g = QLinearGradient(r.topLeft(), r.topRight())
-        g.setColorAt(0, mix(QColor(255, 255, 255, 36), qcol(C.PRI), self._k))
-        g.setColorAt(1, mix(QColor(255, 255, 255, 36), qcol(C.ACC), self._k))
+        g.setColorAt(0, mix(QColor(255, 255, 255, 36), qcol(C.PRI), k))
+        g.setColorAt(1, mix(QColor(255, 255, 255, 36), qcol(C.ACC), k))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(g))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.drawRoundedRect(r, rad, rad)
         d = r.height() - 6
-        x = r.left() + 3 + (r.width() - d - 6) * self._k
+        s = math.sin(math.pi * k) if 0.0 < k < 1.0 else 0.0
+        kw = d * (1.0 + 0.55 * s)
+        kh = d * (1.0 - 0.08 * s)
+        cx = r.left() + 3 + d / 2 + (r.width() - d - 6) * k
+        kr = QRectF(cx - kw / 2, r.center().y() - kh / 2, kw, kh)
+        p.setBrush(QColor(0, 0, 0, 46))
+        p.drawRoundedRect(kr.translated(0, 1.2), kh / 2, kh / 2)
         p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QRectF(x, r.top() + 3, d, d))
+        p.drawRoundedRect(kr, kh / 2, kh / 2)
 
 
 class GlowButton(HoverAnimationMixin, QPushButton):
@@ -378,10 +465,6 @@ class GlowButton(HoverAnimationMixin, QPushButton):
         self._an = QVariantAnimation(self)
         self._an.setDuration(160)
         self._an.valueChanged.connect(self._set_h)
-
-
-
-
 
     def sizeHint(self):
         s = super().sizeHint()
@@ -614,9 +697,9 @@ class Stage3D(QWidget):
         self._last = time.time()
         self._live = 0.0
         self._amp = 0.0
-        self._vo = 0.0                         # smoothed mouth opening of the current viseme (0..1)
-        self._vw = 0.0                         # smoothed mouth width (-1 round .. +1 wide)
-        self._ring_a = 0.0                     # fade of the voice waveform ring
+        self._vo = 0.0
+        self._vw = 0.0
+        self._ring_a = 0.0
         self.voice_ring = bool(read_cfg().get("voice_ring", True))
         self._visemes = None
         self._vis_i = None
@@ -661,7 +744,6 @@ class Stage3D(QWidget):
         return self.model
 
     def glance(self, dx: float, dy: float, hold: float = 1.1) -> None:
-        """Compatibility no-op for previous UI integrations."""
         return None
 
     def set_audio_level(self, level: float) -> None:
@@ -753,7 +835,7 @@ class Stage3D(QWidget):
                 self._vis_i = None
         self._live *= 0.86
         self._amp += (self._live - self._amp) * 0.4
-        if v_open is not None:                                     # the mouth shape that is being spoken right now
+        if v_open is not None:
             self._vo += (max(0.0, min(1.0, v_open)) - self._vo) * 0.45
             self._vw += (max(-1.0, min(1.0, v_wide or 0.0)) - self._vw) * 0.45
         else:
@@ -790,7 +872,7 @@ class Stage3D(QWidget):
             want = 45 if active else 110
         else:
             want = 38 if active else 90
-        if not active and self.state == "SLEEPING":                # asleep and silent: a slow idle drift is enough
+        if not active and self.state == "SLEEPING":
             want = max(want, 160)
         if not focused or self.paused or not self.isVisible():
             want = 200
@@ -1111,8 +1193,6 @@ class Stage3D(QWidget):
             print(f"[GPU holo] self-check skipped: {e}")
 
     def _voice_ring(self, p, cx: float, cy: float, R: float) -> None:
-        """Circular waveform around the model: it flexes with the loudness of Jarvis' voice, stretches taller with an open
-        mouth shape (a, o) and wider with a spread one (e, i) — the viseme stream from core/viseme.py drives it."""
         a = self._ring_a
         if a < 0.02:
             return
@@ -1134,7 +1214,7 @@ class Stage3D(QWidget):
                 w = 0.5 * math.sin(th * 5 + ph) + 0.3 * math.sin(th * 9 - ph * 1.45) + 0.2 * math.sin(th * 3 + ph * 0.55)
                 off = amp_px * gain * w
                 poly.append(QPointF(cx + (rx + off) * math.cos(th), cy + (ry + off) * math.sin(th)))
-            if not self.lite:                                      # soft glow under the line
+            if not self.lite:
                 p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), int(45 * a)), wid * 3.2))
                 p.drawPolyline(poly)
             p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), int(alpha * a)), wid))

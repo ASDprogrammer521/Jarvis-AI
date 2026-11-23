@@ -29,28 +29,22 @@ class C:
     TEXT_DIM = "#6b74a6"
 
 
-_FIXED = {n: getattr(C, n) for n in ("TEXT", "GREEN", "AMBER", "RED")}      # colours a theme may override but the accent never touches
+_FIXED = {n: getattr(C, n) for n in ("TEXT", "GREEN", "AMBER", "RED")}
 
 
 class T:
-    """Design tokens: the one place for corner radii, spacing, type sizes and animation timings.
-
-    New widgets take their numbers from here (and their colours from C), so everything stays consistent and a change
-    is made once. Pair it with `card_css()` / `button_css()` below for QSS-styled widgets."""
-    # corner radii
     R_XS, R_SM, R_MD, R_LG, R_XL, R_PILL = 6, 10, 14, 22, 28, 999
-    # spacing scale (px)
     S1, S2, S3, S4, S5, S6 = 4, 8, 12, 16, 24, 32
-    # type scale (points)
     F_CAPTION, F_BODY, F_LABEL, F_TITLE, F_HEADING, F_DISPLAY = 8, 10, 11, 13, 18, 28
-    # animation (ms): quick feedback, normal transitions, larger moves
     D_FAST, D_BASE, D_SLOW = 150, 200, 250
-    # elevation: how opaque glass cards are (0-255)
+
+    @staticmethod
+    def nest(outer: float, pad: float, floor: float = 4) -> float:
+        return max(floor, outer - pad)
     TINT_LOW, TINT_MID, TINT_HIGH = 140, 190, 225
 
 
 def card_css(selector: str = "QFrame", radius: int | None = None, accent: bool = False) -> str:
-    """A glass-card look as QSS (for plain widgets that are not GlassCard)."""
     r = T.R_LG if radius is None else radius
     edge = rgba(C.PRI, .38) if accent else rgba("#ffffff", .10)
     return (f"{selector} {{ background: {rgba(C.PANEL, .82)}; border: 1px solid {edge}; border-radius: {r}px; }}")
@@ -109,9 +103,6 @@ def apply_accent(hex_color: str) -> bool:
     return True
 
 
-# ── ready-made themes ──────────────────────────────────────────────────────────────────────────────────────────────────────
-# Each theme is an accent colour (everything else — backgrounds, panels, borders, text — is derived from it exactly like the
-# accent picker does) plus optional explicit overrides for the palette colours that should not follow the accent.
 THEMES: dict[str, dict] = {
     "jarvis":   {"label": "Jarvis",   "accent": DEFAULT_ACCENT, "over": {}},
     "ironman":  {"label": "Iron Man", "accent": "#ff4a3d",
@@ -145,7 +136,6 @@ THEMES: dict[str, dict] = {
                  "over": {"ACC": "#d9a6ff", "ACC2": "#ffd1e6", "PRI": "#ffa8d2", "PRI_DIM": "#c46e9c", "PRI_GHO": "#3a1830",
                            "BG": "#0d0609", "BG2": "#170a12", "PANEL": "#241220", "PANEL2": "#311a2c",
                            "BORDER": "#58304a", "BORDER_B": "#8c4f77"}},
-    # "Daylight" is a soft, lighter slate theme (not pure white: the glass cards and the 3D stage are built for dark surfaces).
     "daylight": {"label": "Daylight", "accent": "#2f7bff",
                  "over": {"ACC": "#7a5cff", "ACC2": "#ff6aa8", "PRI": "#7fb2ff", "PRI_DIM": "#4a86e0", "PRI_GHO": "#243a63",
                            "BG": "#2a3550", "BG2": "#323f5e", "PANEL": "#3b4a6e", "PANEL2": "#455682",
@@ -155,25 +145,29 @@ THEMES: dict[str, dict] = {
 THEME_ORDER = ("jarvis", "ironman", "neon", "minimal", "emerald", "sunset", "arc", "matrix", "sakura", "daylight")
 _THEME = {"key": "jarvis"}
 
-# Automatic day / night: with "ui_theme_auto": true in the config, Jarvis uses DAY_THEME from DAY_START to NIGHT_START
-# (local time) and the theme you picked (or Jarvis) the rest of the day.
 DAY_THEME = "daylight"
 DAY_START, NIGHT_START = 7, 19
 
 
 def auto_theme_key(base: str, hour: int | None = None) -> str:
-    """The theme to show right now: DAY_THEME during the day, `base` at night."""
     import datetime
     h = datetime.datetime.now().hour if hour is None else hour
     return DAY_THEME if DAY_START <= h < NIGHT_START else (base if base in THEMES else "jarvis")
 
 
+THEME_HOOKS: list = []
+
+
 def apply_theme(key: str) -> bool:
-    """Switch the whole palette to a ready-made theme. Returns False for an unknown name."""
     key = (key or "").strip().lower()
     th = THEMES.get(key)
     if th is None:
         return False
+    for hook in THEME_HOOKS:
+        try:
+            hook()
+        except Exception:
+            pass
     for name, value in _FIXED.items():
         setattr(C, name, value)
     apply_accent(th["accent"])
@@ -187,18 +181,50 @@ def current_theme() -> str:
     return _THEME["key"]
 
 
+_POLISH = {"on": False}
+
+
+def _ensure_polish() -> None:
+    if _POLISH["on"]:
+        return
+    try:
+        from PyQt6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        _POLISH["on"] = True
+        from ui import polish
+        polish.install(app)
+    except Exception:
+        pass
+
+
+def _scroll_qss() -> str:
+    out = [
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 3px; }",
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 3px 2px 2px 2px; }",
+        "QScrollBar::handle:vertical { background: transparent; border-radius: 2px; min-height: 36px; }",
+        "QScrollBar::handle:horizontal { background: transparent; border-radius: 2px; min-width: 36px; }",
+    ]
+    for lv, a in ((1, .18), (2, .36), (3, .58)):
+        c = rgba(C.PRI, a)
+        out.append(f'QScrollBar[lv="{lv}"]::handle:vertical {{ background: {c}; }}')
+        out.append(f'QScrollBar[lv="{lv}"]::handle:horizontal {{ background: {c}; }}')
+    out.append(f"QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background: {rgba(C.PRI, .9)}; }}")
+    out.append("QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; width: 0; }")
+    return "\n    ".join(out)
+
+
 def build_qss() -> str:
+    _ensure_polish()
     return f"""
     QToolTip {{ background: {C.PANEL2}; color: {C.TEXT}; border: 1px solid {C.BORDER_B};
         border-radius: {T.R_SM - 2}px; padding: 5px 9px; }}
     QLabel {{ background: transparent; color: {C.TEXT}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
-    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {rgba(C.TEXT_MED, .25)}; border-radius: 4px; min-height: 40px; }}
-    QScrollBar::handle:vertical:hover {{ background: {rgba(C.PRI, .65)}; }}
+    {_scroll_qss()}
     QTextEdit, QPlainTextEdit {{ selection-background-color: {C.PRI_DIM}; }}
     QPushButton:focus {{ outline: none; }}
-    QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; height: 0; }}
     QLineEdit {{ background: {rgba('#ffffff', .05)}; color: {C.TEXT}; border: 1px solid {rgba('#ffffff', .10)};
         border-radius: {T.R_MD - 2}px; padding: 9px 14px; selection-background-color: {C.PRI_DIM}; }}
     QLineEdit:focus {{ border: 1px solid {C.PRI}; background: {rgba('#ffffff', .09)}; }}
@@ -212,6 +238,8 @@ def build_qss() -> str:
     QSlider::sub-page:horizontal {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {C.PRI}, stop:1 {C.ACC});
         border-radius: 3px; }}
     QSlider::handle:horizontal {{ width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: {C.TEXT}; }}
+    QSlider::handle:horizontal:hover {{ width: 20px; height: 20px; margin: -7px 0; border-radius: 10px; background: {C.TEXT}; }}
+    QSlider::handle:horizontal:pressed {{ width: 22px; height: 22px; margin: -8px 0; border-radius: 11px; background: {C.PRI}; }}
     """
 
 
@@ -230,7 +258,6 @@ _CFG = {"key": None, "data": {}}
 
 
 def read_cfg() -> dict:
-    """Config file contents; parsed again only when the file changed (called from timers)."""
     try:
         path = config_path()
         st = path.stat()
@@ -248,7 +275,6 @@ HOTKEY_LABELS = {"mute": "Mute / unmute", "fullscreen": "Fullscreen", "compact":
 
 
 def hotkeys() -> dict:
-    """Window shortcuts: the defaults plus whatever the user changed in Settings."""
     saved = read_cfg().get("hotkeys")
     out = dict(HOTKEY_DEFAULTS)
     if isinstance(saved, dict):
@@ -275,4 +301,4 @@ def patch_cfg(**fields) -> None:
 
 apply_accent(DEFAULT_ACCENT)
 
-# by ASDcuber521
+#by ASDcuber

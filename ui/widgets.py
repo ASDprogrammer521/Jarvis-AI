@@ -13,8 +13,9 @@ from PyQt6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ui.fx import GlassCard, Toggle, fade_in, mix
-from ui.theme import C, qcol, rgba
+from ui.fx import GlassCard, GlowButton, Toggle, fade_in, mix
+from ui.hover import TILT
+from ui.theme import C, T, qcol, rgba
 
 
 def font(size: int = 10, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
@@ -30,6 +31,8 @@ def draw_icon(p: QPainter, kind: str, r: QRectF, color: QColor, w: float = 1.8) 
     s = min(r.width(), r.height())
     u = s / 24.0
     p.translate(c)
+    if TILT[0]:
+        p.rotate(TILT[0])
     p.scale(u, u)
     path = QPainterPath()
     if kind == "home":
@@ -256,10 +259,6 @@ class IconButton(HoverAnimationMixin, QPushButton):
         self._an.setDuration(160)
         self._an.valueChanged.connect(self._set_h)
 
-
-
-
-
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -313,7 +312,7 @@ class StatePill(QWidget):
 
     def _tick(self):
         if self.isVisible() and not self.window().isMinimized():
-            self._t += 0.12                                   # 120 ms steps at the same animation speed as before
+            self._t += 0.12
             self.update()
 
     def paintEvent(self, _):
@@ -324,7 +323,7 @@ class StatePill(QWidget):
         p.setPen(QPen(QColor(self._color.red(), self._color.green(), self._color.blue(), 110), 1))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         pulse = 0.5 + 0.5 * math.sin(self._t * 4)
-        icon_only = r.width() < 110          # narrow (collapsed side bar): just the status dot
+        icon_only = r.width() < 110
         c = QPointF(r.center().x() if icon_only else r.left() + 16, r.center().y())
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(self._color.red(), self._color.green(), self._color.blue(), int(50 + 60 * pulse)))
@@ -388,18 +387,14 @@ class MetricTile(QWidget):
         p.drawText(QRectF(0, self.ring + 14, self.width(), 20), Qt.AlignmentFlag.AlignCenter, self.label)
 
 
-# ── chat: markdown, code blocks with Copy, typing indicator, file / image previews, reactions ─────────────────────────
-
 _FENCE = re.compile(r"```[ \t]*([\w+#.\-]*)[^\n]*\n?(.*?)(?:```|\Z)", re.S)
 _IMG_EXT = {"png", "jpg", "jpeg", "gif", "bmp", "webp"}
-# never offer a one-click "open" for anything that can run code
 _RISKY_EXT = {"exe", "bat", "cmd", "com", "msi", "scr", "ps1", "vbs", "vbe", "js", "jse", "jar", "lnk", "sh", "app", "dll",
               "reg", "hta", "cpl", "pif", "wsf", "py", "pyw", "appx", "msix", "iso"}
 _PATH_RE = re.compile(r"""(?:(?<![\w])[A-Za-z]:[\\/][^\s"'<>|*?`]+|(?<![\w:/.])(?:~|/)[^\s"'<>|*?`]+)""")
 
 
 def _split_blocks(text: str) -> list[tuple]:
-    """Text → [("text", str) | ("code", lang, code)], so ``` fences become code blocks."""
     out: list[tuple] = []
     pos = 0
     for m in _FENCE.finditer(text):
@@ -413,13 +408,11 @@ def _split_blocks(text: str) -> list[tuple]:
 
 
 def _md(seg: str) -> str:
-    """Prepare a text segment for Qt's Markdown renderer: raw '<' is escaped (no HTML injection) and single line breaks stay."""
     seg = seg.replace("<", "&lt;")
     return re.sub(r"(?<!\n)\n(?!\n)", "  \n", seg)
 
 
 def _find_files(text: str, limit: int = 3) -> list[str]:
-    """Existing local files mentioned in a message (not executables), for a preview card under the bubble."""
     found: list[str] = []
     for m in _PATH_RE.finditer(text or ""):
         cand = m.group(0).rstrip(".,;:!?)]}»”’")
@@ -469,7 +462,6 @@ def _open_file(path: str) -> None:
 
 
 def _file_preview(path: str) -> QWidget | None:
-    """A clickable thumbnail for an image, or a small file card for anything else."""
     try:
         name = os.path.basename(path)
         size = os.path.getsize(path)
@@ -497,7 +489,6 @@ def _file_preview(path: str) -> QWidget | None:
 
 
 class CodeBlock(QFrame):
-    """A fenced code block: language tag, monospace text and a Copy button that confirms with 'Copied ✓'."""
 
     def __init__(self, lang: str, code: str, copy_cb):
         super().__init__()
@@ -542,12 +533,11 @@ class CodeBlock(QFrame):
     def _reset(self):
         try:
             self._btn.setText("Copy")
-        except RuntimeError:                                       # the row was deleted meanwhile
+        except RuntimeError:
             pass
 
 
 class _TypingDots(QWidget):
-    """Three bouncing dots, shown while Jarvis is thinking."""
 
     def __init__(self):
         super().__init__()
@@ -574,7 +564,6 @@ class _TypingDots(QWidget):
 
 
 class _ReactionBar(QWidget):
-    """👍 👎 ❤️ and Copy under an assistant message: they appear while the mouse is over the row, a chosen reaction stays."""
 
     def __init__(self, on_react, on_copy):
         super().__init__()
@@ -621,7 +610,7 @@ class _ReactionBar(QWidget):
             pass
 
     def _react(self, emoji: str, btn: QPushButton, on: bool):
-        if on:                                                     # one reaction per message
+        if on:
             for o in self._btns:
                 if o is not btn and o.isChecked():
                     o.blockSignals(True)
@@ -636,7 +625,6 @@ class _ReactionBar(QWidget):
 
 
 class _MsgRow(QWidget):
-    """One chat row; shows its reaction bar (if any) while the mouse is over it."""
 
     def __init__(self):
         super().__init__()
@@ -654,8 +642,8 @@ class _MsgRow(QWidget):
 
 
 class ChatView(QScrollArea):
-    copied = pyqtSignal(str)                  # emitted just before something is put on the clipboard
-    reacted = pyqtSignal(str, str, bool)      # emoji, message text, on / off
+    copied = pyqtSignal(str)
+    reacted = pyqtSignal(str, str, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -695,12 +683,10 @@ class ChatView(QScrollArea):
                 it.widget().deleteLater()
         self._count = 0
 
-    # ── clipboard / reactions ────────────────────────────────────────────────────────
     def copy_text(self, text: str):
-        self.copied.emit(text)                                     # the window learns the text first, so its clipboard hint skips it
+        self.copied.emit(text)
         QApplication.clipboard().setText(text)
 
-    # ── typing indicator ─────────────────────────────────────────────────────────────
     def set_typing(self, on: bool):
         if on and self._typing is None:
             row = QWidget()
@@ -723,7 +709,6 @@ class ChatView(QScrollArea):
             self._lay.removeWidget(row)
             row.deleteLater()
 
-    # ── messages ─────────────────────────────────────────────────────────────────────
     def _bubble(self, kind: str, who: str, text: str) -> QFrame:
         bub = QFrame()
         bub.setObjectName("chatbub")
@@ -771,7 +756,7 @@ class ChatView(QScrollArea):
 
     def add(self, kind: str, who: str, text: str):
         if kind == "ai":
-            self.set_typing(False)                                 # the answer has arrived
+            self.set_typing(False)
         if self._count > 150:
             it = self._lay.takeAt(0)
             if it.widget():
@@ -807,7 +792,6 @@ class ChatView(QScrollArea):
         self._lay.insertWidget(self._lay.count() - 1 - (1 if self._typing is not None else 0), row)
         self._count += 1
         fade_in(row, 260)
-
 
 
 class HueSlider(QWidget):
@@ -961,5 +945,103 @@ def ghost_btn(text: str, slot=None, variant: str = "ghost"):
     if slot:
         b.clicked.connect(lambda _=False: slot())
     return b
+
+
+class _SleepArt(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(150, 100)
+        self._t = 0.0
+        self._tm = QTimer(self)
+        self._tm.setInterval(40)
+        self._tm.timeout.connect(self._tick)
+
+    def showEvent(self, e):
+        from ui.polish import is_lite
+        if not is_lite():
+            self._tm.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._tm.stop()
+        super().hideEvent(e)
+
+    def _tick(self):
+        self._t += 0.04
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        t = self._t
+        cx = self.width() / 2
+        breath = math.sin(t * 1.6)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 60))
+        p.drawEllipse(QPointF(cx, 90), 40 + breath, 5)
+        body = QRectF(cx - 34, 58 - breath * 0.6, 68, 32 + breath * 0.6)
+        p.setBrush(qcol(C.PANEL2))
+        p.setPen(QPen(qcol(C.BORDER_B), 1.2))
+        p.drawRoundedRect(body, 12, 12)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(C.PRI, int(70 + 40 * (0.5 + 0.5 * math.sin(t * 1.6)))))
+        p.drawEllipse(QPointF(cx, 74), 3, 3)
+        hy = 28 + breath * 1.2
+        head = QRectF(cx - 29, hy, 58, 38)
+        p.setBrush(qcol(C.PANEL2))
+        p.setPen(QPen(qcol(C.BORDER_B), 1.2))
+        p.drawRoundedRect(head, 14, 14)
+        face = head.adjusted(6, 7, -6, -7)
+        fr = T.nest(14, 6)
+        p.setBrush(qcol(C.BG, 235))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(face, fr, fr)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(qcol(C.PRI, 210), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for ex in (cx - 11, cx + 11):
+            arc = QPainterPath()
+            arc.moveTo(ex - 5, face.center().y() - 1)
+            arc.quadTo(ex, face.center().y() + 5, ex + 5, face.center().y() - 1)
+            p.drawPath(arc)
+        p.setPen(QPen(qcol(C.BORDER_B), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(cx, hy), QPointF(cx, hy - 9))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(C.ACC, int(110 + 100 * (0.5 + 0.5 * math.sin(t * 1.6)))))
+        p.drawEllipse(QPointF(cx, hy - 11), 3, 3)
+        for i in range(3):
+            ph = (t * 0.45 + i / 3.0) % 1.0
+            a = math.sin(math.pi * ph)
+            f = QFont("Segoe UI", 8 + i * 2, QFont.Weight.Bold)
+            p.setFont(f)
+            p.setPen(qcol(C.TEXT_MED, int(190 * a)))
+            p.drawText(QPointF(cx + 30 + ph * 16 + i * 4, 30 - ph * 20 - i * 5), "z")
+
+
+class EmptyState(QWidget):
+    action = pyqtSignal()
+
+    def __init__(self, title: str, text: str = "", button: str = "", parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 4, 0, 4)
+        lay.setSpacing(4)
+        lay.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(_SleepArt(), 0, Qt.AlignmentFlag.AlignHCenter)
+        t = QLabel(title)
+        t.setFont(font(11, QFont.Weight.DemiBold))
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(t)
+        if text:
+            s = QLabel(text)
+            s.setWordWrap(True)
+            s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            s.setStyleSheet(f"color: {C.TEXT_DIM}; font-size: 11px;")
+            lay.addWidget(s)
+        if button:
+            b = GlowButton(button, "ghost")
+            b.clicked.connect(self.action.emit)
+            lay.addSpacing(4)
+            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
 
 #by ASDcuber

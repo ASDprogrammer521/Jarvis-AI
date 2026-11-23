@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 
 from ui.fx import GlassCard, GlowButton, fade_in, mix
 from ui.theme import C, hotkeys, patch_cfg, qcol, read_cfg, rgba
-from ui.widgets import IconButton, MetricTile, draw_icon, font
+from ui.widgets import EmptyState, IconButton, MetricTile, draw_icon, font
 
 
 from ui.hover import HoverAnimationMixin
@@ -68,7 +68,7 @@ class NavItem(HoverAnimationMixin, QPushButton):
         self._an = QVariantAnimation(self)
         self._an.setDuration(150)
         self._an.valueChanged.connect(self._set_h)
-        self._k = 0.0                      # 0 = side bar collapsed (icon only), 1 = expanded
+        self._k = 0.0
 
     def set_k(self, k: float):
         self._k = float(k)
@@ -107,12 +107,7 @@ class NavItem(HoverAnimationMixin, QPushButton):
 
 
 class Sidebar(GlassCard):
-    """Left navigation. Rests as a slim icon rail and slides open over the content while the mouse is on it.
-
-    It floats above the page area (the window reserves the slim width), so opening it never
-    re-lays-out the pages or the 3D stage.
-    """
-    progress = pyqtSignal(float)           # 0.0 collapsed → 1.0 expanded
+    progress = pyqtSignal(float)
     COLLAPSED = 76
     EXPANDED = 248
     MARGIN = 14
@@ -127,7 +122,7 @@ class Sidebar(GlassCard):
         self._an.valueChanged.connect(self._set_k)
         self._hold = QTimer(self)
         self._hold.setSingleShot(True)
-        self._hold.setInterval(260)          # small grace period so it doesn't flicker shut
+        self._hold.setInterval(260)
         self._hold.timeout.connect(self._maybe_collapse)
         parent.installEventFilter(self)
 
@@ -153,7 +148,7 @@ class Sidebar(GlassCard):
 
     def _set_k(self, v):
         self._k = float(v)
-        self.tint = int(150 + 90 * self._k)   # more opaque while it covers the page
+        self.tint = int(150 + 90 * self._k)
         self.setFixedWidth(int(round(self.COLLAPSED + (self.EXPANDED - self.COLLAPSED) * self._k)))
         self.reposition()
         self.progress.emit(self._k)
@@ -183,7 +178,6 @@ class Sidebar(GlassCard):
 
 
 class PageHeader(QWidget):
-    """Small title for a page — the window no longer has a top bar."""
 
     def __init__(self, title: str, subtitle: str = "", parent=None):
         super().__init__(parent)
@@ -325,10 +319,6 @@ class ActionTile(HoverAnimationMixin, QPushButton):
         self._an = QVariantAnimation(self)
         self._an.setDuration(150)
         self._an.valueChanged.connect(self._set_h)
-
-
-
-
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -520,8 +510,8 @@ class TasksCard(GlassCard):
         done = sum(1 for t in self.tasks if t["done"])
         self.count.setText(f"{done}/{len(self.tasks)} done" if self.tasks else "")
         if not self.tasks:
-            e = QLabel("Nothing planned yet — add your first task.")
-            e.setStyleSheet(f"color: {C.TEXT_DIM};")
+            e = EmptyState("A quiet day so far", "Plan it, tick it off, enjoy the calm.", "Add a task")
+            e.action.connect(self.focus_input)
             self.box.addWidget(e)
 
 
@@ -556,14 +546,14 @@ class ActivityCard(GlassCard):
         self.refresh()
 
     def refresh(self):
+        if not self.items and self.box.count() == 1 and isinstance(self.box.itemAt(0).widget(), EmptyState):
+            return
         while self.box.count():
             it = self.box.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
         if not self.items:
-            e = QLabel("Your commands and system events appear here.")
-            e.setStyleSheet(f"color: {C.TEXT_DIM};")
-            e.setWordWrap(True)
+            e = EmptyState("All quiet", "Your commands and system events appear here.")
             self.box.addWidget(e)
             return
         for ts, text in list(self.items)[:6]:
@@ -657,12 +647,10 @@ class MusicCard(GlassCard):
         threading.Thread(target=work, daemon=True).start()
 
 
-# ─────────────────────────── Workouts: weekly chart + records ───────────────────────────
 _EX_COLORS = {"pushup": "#ffd666", "squat": "#5cffb0", "situp": "#ff9f50", "pullup": "#ff78aa"}
 
 
 class WeekChart(QWidget):
-    """Seven stacked bars (one colour per exercise), today highlighted; the bars grow in when the data changes."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -728,7 +716,7 @@ class WeekChart(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(255, 255, 255, 30))
                 p.drawRoundedRect(QRectF(x, H - bottom - 3, bw, 3), 1.5, 1.5)
-            if r["plank_s"]:                                   # plank is time, not reps: a small badge under the bar's top
+            if r["plank_s"]:
                 p.setPen(QColor(120, 200, 255))
                 p.setFont(font(7, QFont.Weight.DemiBold))
                 p.drawText(QRectF(cx - slot / 2, y - (30 if r["total"] else 17), slot, 13),
@@ -740,7 +728,6 @@ class WeekChart(QWidget):
 
 
 class WorkoutCard(GlassCard):
-    """Weekly chart + personal records + streak, from memory/workouts.json (refreshes by itself when a workout is saved)."""
 
     def __init__(self, parent=None):
         super().__init__(parent, radius=24, tint=140)
@@ -763,9 +750,7 @@ class WorkoutCard(GlassCard):
         self.records.setTextFormat(Qt.TextFormat.RichText)
         self.records.setWordWrap(True)
         lay.addWidget(self.records)
-        self.empty = QLabel("No workouts yet — say “Jarvis, let's do push-ups” or “3 sets of 15 squats”.")
-        self.empty.setStyleSheet(f"color: {C.TEXT_DIM};")
-        self.empty.setWordWrap(True)
+        self.empty = EmptyState("No workouts yet", "Say “Jarvis, let's do push-ups” or “3 sets of 15 squats”.")
         lay.addWidget(self.empty)
         self._stamp = None
         self.refresh(force=True)
@@ -851,12 +836,10 @@ class DashboardPage(QWidget):
             self.workouts.refresh()
 
 
-# ─────────────────────────── Phone page (Phone Link style) ───────────────────────────
 _APP_COLORS = {"SMS": "#4f8cff", "WhatsApp": "#25d366", "Telegram": "#2aabee"}
 
 
 def _when_text(raw) -> str:
-    """'14:05' for today, '03 Nov' for older messages, 'Now' if the stamp is unusable."""
     try:
         ts = int(raw or 0)
         if ts > 10_000_000_000:
@@ -911,7 +894,6 @@ class Avatar(QWidget):
 
 
 class PhoneGlyph(QWidget):
-    """A small drawn phone — lit when the link is up."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -943,7 +925,6 @@ class PhoneGlyph(QWidget):
 
 
 class PhoneAction(HoverAnimationMixin, QPushButton):
-    """Rounded tile: emoji on top, caption below (the three big actions + the Actions tab)."""
 
     def __init__(self, glyph: str, caption: str, parent=None, height: int = 74):
         super().__init__(parent)
@@ -980,7 +961,6 @@ class PhoneAction(HoverAnimationMixin, QPushButton):
 
 
 class NotificationCard(QWidget):
-    """One phone notification: avatar, sender, time, text and Call / Mark as read."""
     dismissed = pyqtSignal(int)
     call = pyqtSignal(str)
 
@@ -1032,7 +1012,6 @@ class NotificationCard(QWidget):
 
 
 class ConversationRow(HoverAnimationMixin, QPushButton):
-    """A row in the Messages tab: avatar, name, last line, time and unread count."""
 
     def __init__(self, app: str, name: str, last: str, when: str, unread: int, parent=None):
         super().__init__(parent)
@@ -1105,10 +1084,8 @@ def _dot_css(color: str) -> str:
 
 
 class PhonePage(QWidget):
-    """Phone Link-style page: device card · three big actions · notifications on the left,
-    Messages / Calls / Actions on the right."""
 
-    command = pyqtSignal(str, str)      # (phone_control action, value) — the window forwards it
+    command = pyqtSignal(str, str)
     toast = pyqtSignal(str)
 
     MAX_ITEMS = 150
@@ -1133,7 +1110,6 @@ class PhonePage(QWidget):
         body.setSpacing(14)
         page_l.addLayout(body, 1)
 
-        # ── left column: device · call banner · 3 actions · notifications ──
         left_w = QWidget()
         left_w.setFixedWidth(360)
         left = QVBoxLayout(left_w)
@@ -1178,7 +1154,6 @@ class PhonePage(QWidget):
         dh.addLayout(info, 1)
         left.addWidget(dev)
 
-        # call banner (only while a call is ringing or running)
         self.banner = GlassCard(radius=22, tint=200, accent=C.GREEN)
         bn = QVBoxLayout(self.banner)
         bn.setContentsMargins(20, 14, 20, 14)
@@ -1206,7 +1181,6 @@ class PhonePage(QWidget):
         self._tick.setInterval(1000)
         self._tick.timeout.connect(self._update_timer)
 
-        # the three big actions
         self._actions = []
         arow = QHBoxLayout()
         arow.setSpacing(10)
@@ -1221,7 +1195,6 @@ class PhonePage(QWidget):
             self._actions.append(b)
         left.addLayout(arow)
 
-        # notifications
         nh = QHBoxLayout()
         nh.setContentsMargins(4, 4, 2, 0)
         nt = QLabel("Notifications")
@@ -1256,7 +1229,6 @@ class PhonePage(QWidget):
         left.addWidget(nscroll, 1)
         body.addWidget(left_w)
 
-        # ── right column: Messages · Calls · Actions ─────────────────────────
         right = GlassCard(radius=24, tint=140)
         rl = QVBoxLayout(right)
         rl.setContentsMargins(18, 10, 18, 14)
@@ -1280,11 +1252,9 @@ class PhonePage(QWidget):
         self._set_online(False)
         self._sync_unread()
 
-    # ── tabs ───────────────────────────────────────────────────────────────
     def _build_messages_tab(self) -> QWidget:
         self._msg_stack = QStackedWidget()
 
-        # page 0: conversation list
         lst = QWidget()
         ll = QVBoxLayout(lst)
         ll.setContentsMargins(0, 4, 0, 0)
@@ -1311,7 +1281,6 @@ class PhonePage(QWidget):
         ll.addWidget(foot)
         self._msg_stack.addWidget(lst)
 
-        # page 1: one conversation
         th = QWidget()
         tl = QVBoxLayout(th)
         tl.setContentsMargins(0, 4, 0, 0)
@@ -1399,7 +1368,6 @@ class PhonePage(QWidget):
             t.setChecked(i == n)
         self._stack.setCurrentIndex(n)
 
-    # ── helpers ─────────────────────────────────────────────────────────────
     def _battery_css(self, value: int, color: str):
         self.battery.setValue(value)
         self.battery.setStyleSheet(
@@ -1420,7 +1388,6 @@ class PhonePage(QWidget):
             b.setEnabled(on)
 
     def set_link_provider(self, fn):
-        """fn() -> (url, fingerprint). Asked whenever the page is shown, so it is never stale."""
         self._link_provider = fn
 
     def showEvent(self, e):
@@ -1463,7 +1430,6 @@ class PhonePage(QWidget):
             sec = int(time.time() - self._call_started)
             self.banner_title.setText(f"ON A CALL  ·  {sec // 60:02d}:{sec % 60:02d}")
 
-    # ── events from the phone ───────────────────────────────────────────────
     def on_call(self, event: dict):
         if not isinstance(event, dict):
             return
@@ -1537,7 +1503,6 @@ class PhonePage(QWidget):
         self._set_online(True)
         self.refresh_link()
 
-    # ── notifications & messages ────────────────────────────────────────────
     def add_message(self, event):
         if not isinstance(event, dict):
             return
@@ -1548,7 +1513,7 @@ class PhonePage(QWidget):
             ts = int(event.get("timestamp") or 0)
         except (TypeError, ValueError):
             ts = 0
-        if ts > 10_000_000_000:          # the server sends milliseconds
+        if ts > 10_000_000_000:
             ts //= 1000
         item = {
             "id": self._next_id,
@@ -1571,7 +1536,7 @@ class PhonePage(QWidget):
             card.dismissed.connect(self._dismiss)
             card.call.connect(lambda who: self.command.emit("call", who))
             self._cards[item["id"]] = card
-            self._notif_lay.insertWidget(1, card)       # index 0 is the "empty" hint
+            self._notif_lay.insertWidget(1, card)
             fade_in(card, 240)
         self._sync_unread()
         if viewing:
