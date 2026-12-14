@@ -36,6 +36,7 @@ I build it in my free time. If it saves you a few minutes, a ⭐ on the repo gen
 - [✋ Hand Space and Dynamic Island](#-hand-space-and-dynamic-island)
 - [🧊 3D with Blender](#-3d-with-blender)
 - [📬 Gmail, Calendar, gestures and Face ID](#-gmail-calendar-gestures-and-face-id)
+- [🎮 Discord](#-discord)
 - [📱 Phone connection](#-phone-connection)
 - [🎨 Looks and settings](#-looks-and-settings)
 - [📂 Project layout](#-project-layout)
@@ -199,6 +200,39 @@ Then try "what emails came today?", "show unread emails", "what's on tomorrow?",
 Frames are processed on your PC with MediaPipe and nothing is recorded. The first start downloads a small hand model (about 8 MB).
 
 **🙂 Face ID.** Off by default. In **Settings → Face ID**, switch it on, type a name and press **Add my face**. Jarvis can greet people by name and warn you about unknown faces. Only 128-number fingerprints are saved (no photos), in `memory/faces.json`. The first start downloads two small models (about 37 MB). It's a convenience feature, not a security lock.
+
+## 🎮 Discord
+
+Jarvis can manage **your own server** through a Discord bot, and message a friend from your account.
+
+**Setup (once)**
+
+1. Run `pip install -r requirements.txt`.
+2. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications). Under **Bot**, turn on **Server Members Intent** and **Message Content Intent**, then copy the token.
+3. Invite it with the `bot` scope and these permissions: View Channels, Send Messages, Read Message History, Manage Channels, Manage Roles.
+4. Move the bot's role above the roles it should manage.
+5. Add to `config/api_keys.json` (to copy the server ID, enable Developer Mode, then right-click the server):
+
+```json
+"discord_bot_token": "YOUR_BOT_TOKEN",
+"discord_guild_id": "YOUR_SERVER_ID"
+```
+
+**Try saying**
+
+| Say | What happens |
+| --- | ------------ |
+| "list my Discord channels and roles" | Shows both |
+| "create a channel called clips" | New text channel (voice channels work too) |
+| "rename clips to highlights" / "delete highlights" | Renames or deletes it |
+| "create a role Cubers" / "give Cubers to username" | Creates a role with no permissions, then assigns it |
+| "bot, post hello in general" | The bot sends it |
+| "when someone says hello, reply I'm busy" then "turn auto-reply on" | The bot answers DMs and mentions |
+| "message username on Discord: hi" | Typed into your desktop app from your own account |
+
+Deleting, giving roles and sending messages need your confirmation on screen.
+
+> ⚠️ Auto-reply works only as the bot, because automating a user account is against Discord's rules. Say "turn auto-reply on" again after restarting Jarvis. Never share or commit your bot token.
 
 ## 📱 Phone connection
 

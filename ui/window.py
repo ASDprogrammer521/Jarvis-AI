@@ -1446,6 +1446,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2500, self._check_gpu)
         QTimer.singleShot(9000, self._auto_update_check)
         QTimer.singleShot(3500, self._start_island)
+        from ui.extras import install; install(self)
 
     def _show_boot_intro(self):
         """Cinematic start-up sequence over the window; never lets a problem here get in the way of starting."""

@@ -154,7 +154,20 @@ def _send_signal(receiver: str, message: str) -> str:
     return _desktop_send("Signal", receiver, message)
 
 def _send_discord(receiver: str, message: str) -> str:
-    return _desktop_send("Discord", receiver, message)
+    _require_pyautogui()
+    if not _open_app("Discord"):
+        return "Could not open Discord."
+    time.sleep(1.5)
+    pyautogui.hotkey("command" if _get_os() == "mac" else "ctrl", "k")
+    time.sleep(0.6)
+    _paste_text("@" + receiver.strip().lstrip("@"))
+    time.sleep(1.2)
+    pyautogui.press("enter")
+    time.sleep(1.0)
+    _paste_text(message)
+    time.sleep(0.2)
+    pyautogui.press("enter")
+    return f"Send action was issued to {receiver} via Discord; delivery was not verified."
 
 def _send_instagram(receiver: str, message: str) -> str:
     _require_pyautogui()

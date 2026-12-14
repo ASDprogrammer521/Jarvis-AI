@@ -74,6 +74,7 @@ hiddenimports = [
     'fitz',
     'pytesseract',
     'mediapipe',
+    'discord',
 ]
 
 for pkg in ('google.genai', 'uvicorn', 'fastapi', 'starlette'):
