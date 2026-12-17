@@ -15,6 +15,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 
+from ui import hs_jarvis
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF, QRadialGradient, QSurfaceFormat, QTextOption)
@@ -158,10 +159,10 @@ if _GLW is not None:
             super().__init__(owner)
             self._owner = owner
             fmt = QSurfaceFormat()
-            fmt.setAlphaBufferSize(8)
+            fmt.setAlphaBufferSize(0)
             fmt.setDepthBufferSize(24)
             fmt.setStencilBufferSize(8)
-            fmt.setSamples(samples_for(str(read_cfg().get("quality") or "auto")))
+            fmt.setSamples(min(2, samples_for(str(read_cfg().get("quality") or "auto"))))
             self.setFormat(fmt)
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)     # the overlay keeps the mouse / keyboard
 
@@ -174,7 +175,7 @@ class HandSpaceOverlay(QWidget):
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         self.space = Space(1920, 1080)
@@ -247,6 +248,7 @@ class HandSpaceOverlay(QWidget):
         self.space.resize(scr.width(), scr.height())
         cfg = read_cfg()
         self.space.virtual = bool(cfg.get("hs_extra_cards", True))     # Map / Calendar / Mail / Expenses beside the drives
+        self._boot_t, self._disks = time.time(), hs_jarvis.drives()
         self.space.start(pinned)                       # always begins on "This PC": the drives, C: first
                                # each open-hand gesture can be switched off in the config
         self.space.g_swipe = bool(cfg.get("hs_swipe", True))
@@ -403,10 +405,10 @@ class HandSpaceOverlay(QWidget):
         state = (sp.toast, sp.hover_btn, id(sp.hover_card), sp.version, round(sp.ui_a, 2), round(sp.fk, 2), sp.page,
                  sp.select, len(sp.sel), sp.prompt is not None, sp.menu)
         changed, self._state = state != self._state, state
-        busy = (changed or any(sp.visible) or op is not None or sp.prompt is not None or self._jobs or self._mjobs or anim
+        busy = (now - self._boot_t < hs_jarvis.BOOT + 0.1 or changed or any(sp.visible) or op is not None or sp.prompt is not None or self._jobs or self._mjobs or anim
                 or any(c.a < 0.99 or c.homing or c.k > 0.01 or c.hov > 0.01 or abs(c.vx) + abs(c.vy) > 2.0 for c in sp.cards))
         self._idle += 0 if busy else 1
-        fast = self._cv is not None and 0.0 < self._pms < 9.0 and any(sp.visible)             # a hand in view and cheap frames: 60 fps ring
+        fast = self._cv is not None and 0.0 < self._pms < 8.0 and any(sp.visible)             # a hand in view and cheap frames: 60 fps ring
         want = 16 if ((self._video.active and op is not None and not op.paused) or fast) else 28
         if self._t.interval() != want:
             self._t.setInterval(want)
@@ -730,9 +732,9 @@ class HandSpaceOverlay(QWidget):
             p = QPainter(bg)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             g = QRadialGradient(QPointF(W * 0.5, H * 0.58), max(W, H) * 0.85)
-            g.setColorAt(0.0, QColor(13, 30, 60, 224))
-            g.setColorAt(0.55, QColor(6, 15, 34, 236))
-            g.setColorAt(1.0, QColor(1, 3, 10, 248))
+            g.setColorAt(0.0, QColor(13, 30, 60, 246))
+            g.setColorAt(0.55, QColor(6, 15, 34, 250))
+            g.setColorAt(1.0, QColor(1, 3, 10, 254))
             p.fillRect(QRectF(0, 0, W, H), QBrush(g))
             for cx, cy, rad, col in ((W * 0.14, H * 0.08, W * 0.46, C.PRI), (W * 0.9, H * 0.94, W * 0.5, C.ACC),
                                      (W * 0.62, H * 0.02, W * 0.3, C.ACC2)):                 # aurora glows
@@ -759,6 +761,7 @@ class HandSpaceOverlay(QWidget):
             vg.setColorAt(0.55, QColor(0, 0, 0, 0))
             vg.setColorAt(1.0, QColor(0, 0, 0, 150))
             p.fillRect(QRectF(0, 0, W, H), QBrush(vg))
+            hs_jarvis.static(p, W, H)
             top = QLinearGradient(0, 0, 0, 140)                                               # darker bands under the top / bottom bars
             top.setColorAt(0, QColor(0, 6, 16, 200))
             top.setColorAt(1, QColor(0, 6, 16, 0))
@@ -780,6 +783,7 @@ class HandSpaceOverlay(QWidget):
         if self._cv is not None:                      # the GL canvas covers this widget and paints everything
             return
         p = QPainter(self)
+        p.fillRect(self.rect(), Qt.GlobalColor.black)
         self._draw(p)
         p.end()
 
@@ -802,7 +806,7 @@ class HandSpaceOverlay(QWidget):
         if not p.isActive():
             return
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(cv.rect(), Qt.GlobalColor.transparent)
+        p.fillRect(cv.rect(), Qt.GlobalColor.black)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         try:
             self._draw(p)
@@ -820,6 +824,10 @@ class HandSpaceOverlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         W, H = self.width(), self.height()
+        age = time.time() - self._boot_t
+        if age < hs_jarvis.BOOT * 0.82:                  # boot covers everything: draw nothing underneath
+            hs_jarvis.boot(p, W, H, age)
+            return
         p.drawPixmap(0, 0, self._background())
 
         op = sp.opened
@@ -832,12 +840,16 @@ class HandSpaceOverlay(QWidget):
                 self._fs = False
             self._draw_full_ui(p, op, W, H)
         else:
+            if op is None:
+                hs_jarvis.hud(p, W, H, [h.dpalm for i, h in enumerate(sp.hands) if sp.visible[i]], self._disks)
             dim = max((c.k for c in sp.cards), default=0.0)
             for c in sorted(sp.cards, key=lambda c: (c.open, c.k, c.held, c.lift)):
                 if c.open or c.k > 0.02:
                     p.fillRect(QRectF(0, 0, W, H), QColor(0, 3, 10, int(176 * dim + 80 * sp.fk)))      # dark scrim behind the open card
                     dim = 0.0
                 self._draw_card(p, c, faded=op is not None and not c.open and c.k < 0.02)
+                if op is None and c.a > 0.9:
+                    hs_jarvis.lock(p, c.x, c.y, c.w, c.h, c is sp.hover_card, c.held)
             if sp.empty:
                 self._draw_empty(p, W, H)
             self._draw_topbar(p, W)
@@ -862,6 +874,8 @@ class HandSpaceOverlay(QWidget):
         for i, h in enumerate(sp.hands):
             if sp.visible[i] and h.pts:
                 self._draw_hand(p, h)
+        if time.time() - self._boot_t < hs_jarvis.BOOT:
+            hs_jarvis.boot(p, W, H, time.time() - self._boot_t)
 
     # full screen: the item alone; a thin title and one control bar that fade away when the hand rests
     def _draw_full_ui(self, p: QPainter, c: Card, W: int, H: int):

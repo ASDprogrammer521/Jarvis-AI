@@ -398,6 +398,12 @@ TOOL_DECLARATIONS = [
         },
     },
     {
+        "name": "combat_mode",
+        "description": "Turns Combat mode on or off (red interface, siren, system status panel). Call when the user says "
+                       "'combat mode', 'jangovar rejim' or asks to leave it, in any language.",
+        "parameters": {"type": "OBJECT", "properties": {"on": {"type": "BOOLEAN"}}, "required": ["on"]},
+    },
+    {
         "name": "shutdown_jarvis",
         "description": (
             "Shuts down the assistant completely. "
@@ -493,6 +499,11 @@ TOOL_DECLARATIONS = [
         },
     },
 ]
+
+def _combat_voice() -> str:
+    from ui.theme import read_cfg
+    return str(read_cfg().get("combat_voice") or "Algenib")
+
 
 class _ReconnectSignal(Exception):
     """Raised inside the session TaskGroup to force a clean, voluntary reconnect
@@ -955,6 +966,11 @@ class JarvisLive:
         if mem_str:
             parts.append(mem_str)
         parts.append(sys_prompt)
+        if getattr(self, "_combat", False):
+            parts.append("COMBAT MODE IS ON. Voice: a real adult man, deep, low, rough and hard, like a tough field "
+                         "commander. Controlled aggression: firm, cold, confident, steady pace. Sound natural and human, "
+                         "never cartoonish, theatrical, high-pitched or shouting. Short direct sentences. Keep the "
+                         "user's language. No insults or profanity. Accuracy and safety rules stay the same.")
 
         cfg = dict(
             response_modalities=["AUDIO"],
@@ -971,7 +987,7 @@ class JarvisLive:
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name=get_voice()
+                        voice_name=_combat_voice() if getattr(self, "_combat", False) else get_voice()
                     )
                 )
             ),
@@ -1128,6 +1144,14 @@ class JarvisLive:
                     result = ("Monitoring: " + ", ".join(topics)) if topics else "No topics are being monitored."
                 else:
                     result = "Specify action (add/remove/list) and a topic."
+
+            elif name == "combat_mode":
+                on = bool((fc.args or {}).get("on", True))
+                self.ui.module_command("combat", "on" if on else "off")
+                if on != getattr(self, "_combat", False):
+                    self._combat = on
+                    asyncio.get_running_loop().call_later(3.5, self.request_reconnect, False, "new voice")
+                result = "Combat mode on." if on else "Combat mode off."
 
             elif name == "shutdown_jarvis":
                 self.ui.write_log("SYS: Shutdown requested.")

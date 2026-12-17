@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPolygonF, QLinearGradient, QPen
 from PyQt6.QtWidgets import QWidget
 
 from ui.overlay_utils import force_topmost
@@ -31,6 +31,24 @@ def _font(size: float, weight=QFont.Weight.DemiBold) -> QFont:
     f.setPointSizeF(size)
     f.setWeight(weight)
     return f
+
+
+def _cut(x, y, w, h, n):
+    return QPolygonF([QPointF(x + n, y), QPointF(x + w, y), QPointF(x + w, y + h - n), QPointF(x + w - n, y + h),
+                      QPointF(x, y + h), QPointF(x, y + n)])
+
+
+def _frame_box(p, w, h, op, n=18):
+    g = QLinearGradient(0, 0, 0, h)
+    g.setColorAt(0, QColor(8, 18, 34, int(236 * op)))
+    g.setColorAt(1, QColor(3, 6, 14, int(244 * op)))
+    p.setBrush(g)
+    p.setPen(QPen(QColor(80, 220, 255, int(150 * op)), 1.2))
+    p.drawPolygon(_cut(2, 2, w - 4, h - 4, n))
+    p.setPen(QPen(QColor(255, 52, 72, int(255 * op)), 3))
+    for x, y, sx, sy in ((2, h - 2, 1, -1), (w - 2, 2, -1, 1)):
+        p.drawLine(QPointF(x, y), QPointF(x + 34 * sx, y))
+        p.drawLine(QPointF(x, y), QPointF(x, y + 22 * sy))
 
 
 class GameHudOverlay(QWidget):
@@ -112,18 +130,14 @@ class GameHudOverlay(QWidget):
         p.drawPath(path)
 
     def _bar(self, p: QPainter, x0: float, x1: float, y: float, frac: float, col: QColor, op: float):
-        track = QColor(0, 0, 0, int(150 * op))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(track)
-        p.drawRoundedRect(QRectF(x0 - 1, y - 1, x1 - x0 + 2, 5), 2.5, 2.5)
-        glow = QColor(col)
-        glow.setAlpha(int(70 * op))
-        p.setBrush(glow)
-        p.drawRoundedRect(QRectF(x0 - 1, y - 2, (x1 - x0 + 2) * frac, 7), 3.5, 3.5)
-        c = QColor(col)
-        c.setAlpha(int(240 * op))
-        p.setBrush(c)
-        p.drawRoundedRect(QRectF(x0, y, max(2.0, (x1 - x0) * frac), 3), 1.5, 1.5)
+        n = 28
+        step = (x1 - x0) / n
+        for i in range(n):
+            c = QColor(col) if i < frac * n else QColor(80, 220, 255)
+            c.setAlpha(int((240 if i < frac * n else 40) * op))
+            p.setBrush(c)
+            p.drawRect(QRectF(x0 + i * step, y - 1, step - 2, 5))
 
     def paintEvent(self, _):
         s = self.snap
@@ -136,6 +150,7 @@ class GameHudOverlay(QWidget):
         right = s["corner"].endswith("right")
         x0, x1 = PAD, W - PAD
         ax = x1 if right else x0                     # anchor edge for the big numbers
+        _frame_box(p, W, self.height(), op * 0.62, 12)     # light glass panel behind the readouts
         pri, txt, dim = QColor(C.PRI), QColor(C.TEXT), QColor(C.TEXT_MED)
         y = PAD
 

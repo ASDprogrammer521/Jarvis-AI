@@ -8,7 +8,7 @@ import math
 import threading
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication, QLinearGradient, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QGuiApplication, QLinearGradient, QPainter, QPolygonF, QPen
 from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                              QVBoxLayout, QWidget)
 
@@ -18,6 +18,24 @@ from ui.theme import C, rgba
 W, H = 560, 640
 _CUBE = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
 _EDGES = [(i, j) for i in range(8) for j in range(i + 1, 8) if sum(a != b for a, b in zip(_CUBE[i], _CUBE[j])) == 1]
+
+
+def _cut(x, y, w, h, n):
+    return QPolygonF([QPointF(x + n, y), QPointF(x + w, y), QPointF(x + w, y + h - n), QPointF(x + w - n, y + h),
+                      QPointF(x, y + h), QPointF(x, y + n)])
+
+
+def _frame_box(p, w, h, op, n=18):
+    g = QLinearGradient(0, 0, 0, h)
+    g.setColorAt(0, QColor(8, 18, 34, int(236 * op)))
+    g.setColorAt(1, QColor(3, 6, 14, int(244 * op)))
+    p.setBrush(g)
+    p.setPen(QPen(QColor(80, 220, 255, int(150 * op)), 1.2))
+    p.drawPolygon(_cut(2, 2, w - 4, h - 4, n))
+    p.setPen(QPen(QColor(255, 52, 72, int(255 * op)), 3))
+    for x, y, sx, sy in ((2, h - 2, 1, -1), (w - 2, 2, -1, 1)):
+        p.drawLine(QPointF(x, y), QPointF(x + 34 * sx, y))
+        p.drawLine(QPointF(x, y), QPointF(x, y + 22 * sy))
 
 
 class DevOverlay(QWidget):
@@ -45,11 +63,12 @@ class DevOverlay(QWidget):
         b.setMinimumHeight(40)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         col = C.PRI if accent else C.BORDER_B
+        col = "#ff3448" if accent else C.PRI
         b.setStyleSheet(
-            f"QPushButton{{background:{rgba(C.PRI, .16 if accent else .06)};color:{C.TEXT};border:1px solid {col};"
-            f"border-radius:10px;font-weight:600;padding:0 10px;}}"
-            f"QPushButton:hover{{background:{rgba(C.PRI, .32)};border-color:{C.PRI};}}"
-            f"QPushButton:pressed{{background:{rgba(C.GREEN, .35)};}}")
+            f"QPushButton{{background:{rgba(col, .10)};color:{C.TEXT};border:1px solid {rgba(col, .45)};"
+            f"border-left:3px solid {col};border-radius:3px;font-family:Consolas;font-weight:700;padding:0 8px;}}"
+            f"QPushButton:hover{{background:{rgba(col, .30)};border-color:{col};}}"
+            f"QPushButton:pressed{{background:{rgba(col, .55)};}}")
         b.clicked.connect(slot)
         return b
 
@@ -61,7 +80,7 @@ class DevOverlay(QWidget):
         head = QHBoxLayout()
         head.addSpacing(70)                       # room for the rotating hologram
         titles = QVBoxLayout()
-        t = QLabel("DEV OVERLAY")
+        t = QLabel("J.A.R.V.I.S  //  DEV CORE")
         t.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         t.setStyleSheet(f"color:{C.PRI};letter-spacing:3px;background:transparent;")
         self.repo_lbl = QLabel("")
@@ -103,6 +122,7 @@ class DevOverlay(QWidget):
         row = QHBoxLayout()
         row.addWidget(self._btn("🧠 Explain clipboard error", lambda: self._ask("error"), True))
         row.addWidget(self._btn("🔍 Review clipboard code", lambda: self._ask("code")))
+        row.addWidget(self._btn("⧉ Copy", lambda: QGuiApplication.clipboard().setText(self.out.toPlainText())))
         lay.addLayout(row)
 
         self.out = QPlainTextEdit()
@@ -121,6 +141,9 @@ class DevOverlay(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+        from ui.combat import blur, reveal
+        blur(self)
+        reveal(self, 18)
         self._anim.start(40)
         self._poll.start(1000)
 
@@ -202,19 +225,20 @@ class DevOverlay(QWidget):
 
     # ── hologram painting ────────────────────────────────────────────────────────
     def _frame(self):
-        self._phase = (self._phase + 0.035) % (2 * math.pi)
+        self._phase = (self._phase + 0.035) % math.tau
         self.update()
 
     def _gauge(self, p: QPainter, cx: float, cy: float, label: str, val, sub: str):
         r = 31
         rect = QRectF(cx - r, cy - r, 2 * r, 2 * r)
+        col = QColor(C.GREEN if (val or 0) < 60 else C.AMBER if val < 85 else C.RED)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(C.BORDER_B), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(rect, 225 * 16, -270 * 16)
-        if val is not None:
-            col = QColor(C.GREEN if val < 60 else C.AMBER if val < 85 else C.RED)
-            p.setPen(QPen(col, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawArc(rect, 225 * 16, int(-270 * 16 * min(100, val) / 100))
+        for k in range(24):                                   # segmented dial
+            on = val is not None and k < val * 0.24
+            p.setPen(QPen(col if on else QColor(80, 220, 255, 40), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            p.drawArc(rect, int((225 - k * 11.25) * 16), -8 * 16)
+        p.setPen(QPen(QColor(80, 220, 255, 90), 1))
+        p.drawEllipse(rect.adjusted(8, 8, -8, -8))
         p.setPen(QColor(C.TEXT))
         f = QFont("Segoe UI", 11, QFont.Weight.Bold)
         p.setFont(f)
@@ -230,34 +254,20 @@ class DevOverlay(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(1, 1, W - 2, H - 2)
-        g = QLinearGradient(0, 0, 0, H)
-        g.setColorAt(0, QColor(8, 14, 32, 232))
-        g.setColorAt(1, QColor(4, 6, 18, 238))
-        p.setBrush(g)
-        glow = QColor(C.PRI)
-        for w, a in ((7, 28), (3.5, 70), (1.4, 215)):                 # layered edge glow
-            glow.setAlpha(a)
-            p.setPen(QPen(glow, w))
-            p.drawRoundedRect(rect, 18, 18)
-        p.setPen(QPen(QColor(110, 231, 255, 14), 1))                  # scanlines
-        for y in range(6, H, 4):
-            p.drawLine(10, y, W - 10, y)
-
-        # rotating wireframe cube (the "hologram")
-        cx, cy, s = 56.0, 52.0, 17.0
-        a, b = self._phase, self._phase * 0.63
-        pts = []
-        for x, y, z in _CUBE:
-            x1, z1 = x * math.cos(a) + z * math.sin(a), -x * math.sin(a) + z * math.cos(a)
-            y1, z2 = y * math.cos(b) - z1 * math.sin(b), y * math.sin(b) + z1 * math.cos(b)
-            k = 3.2 / (3.2 - z2 * 0.5)
-            pts.append(QPointF(cx + x1 * s * k, cy + y1 * s * k))
-        p.setPen(QPen(QColor(C.PRI), 1.4))
-        for i, j in _EDGES:
-            p.drawLine(pts[i], pts[j])
-        p.setPen(QPen(QColor(C.ACC), 1))
-        p.drawEllipse(QPointF(cx, cy), s * 1.9, s * 0.6 + 4 * math.sin(a))
+        _frame_box(p, W, H, 0.62)
+        p.setPen(QPen(QColor(80, 220, 255, 12), 1))
+        for y in range(8, H, 4):
+            p.drawLine(8, y, W - 8, y)
+        cx, cy, a = 54.0, 50.0, self._phase                   # arc reactor
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for r, turn, n, span, col in ((31, 1, 3, 80, "#50dcff"), (24, -2, 8, 24, "#ff3448"), (16, 3, 2, 120, "#ffb432")):
+            p.setPen(QPen(QColor(col), 3))
+            for k in range(n):
+                deg = math.degrees(a * turn) + k * 360 / n
+                p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), int(deg % 360 * 16), span * 16)
+        p.setPen(QPen(QColor("#ffffff"), 1.5))
+        p.drawPolygon(QPolygonF([QPointF(cx + 9 * math.cos(a + i * math.tau / 3), cy + 9 * math.sin(a + i * math.tau / 3))
+                                 for i in range(3)]))
 
         # gauges + branch line
         s_ = self.stats

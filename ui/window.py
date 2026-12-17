@@ -1306,6 +1306,8 @@ class MainWindow(QMainWindow):
         self.move((scr.width() - 1200) // 2, max(0, (scr.height() - 780) // 2))
 
         self.on_text_command = None
+        from ui.combat import hook_pages
+        QTimer.singleShot(1500, lambda: hook_pages(self))
         self.on_remote_clicked = None
         self.on_interrupt = None
         self.on_voice_change = None
@@ -2688,6 +2690,10 @@ class MainWindow(QMainWindow):
                 self.lock_jarvis("manual", force=True)
                 return
             if self._locked:
+                return
+            if name == "combat":
+                from ui.combat import set_combat
+                set_combat(self, cmd == "on")
                 return
             if name == "hand_space":
                 ov = self._modules.get("hand_space")

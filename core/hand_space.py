@@ -547,6 +547,10 @@ def _learn(o, now: float) -> None:
 
 
 def _tau(rin: float) -> float:
+    return 0.6 * _tau_raw(rin)
+
+
+def _tau_raw(rin: float) -> float:
     """Easing time constant that fills the gap between two inputs: slower input → longer ease, so nothing visibly steps."""
     return min(0.12, max(0.012, 0.6 * rin))
 
@@ -694,6 +698,7 @@ class Space:
         self._vol_before_mute = 100.0
         self._swipe_until = {1: 0.0, -1: 0.0}
         self._swipe_t = 0.0
+        self._gaps, self._clap_t = [], 0.0
         self.g_swipe = self.g_palm = self.g_twist = True      # each open-hand gesture can be switched off
 
     # ── small helpers ────────────────────────────────────────────────────────────
@@ -1546,6 +1551,8 @@ class Space:
         if not isinstance(h, Card):
             return
         h.held = False
+        if h._htx is not None and not h.open:
+            h.x, h.y = h._htx, h._hty
         h._htx = h._hty = None
         moved = _d(hand.palm, hand.down_pos)
         if (h.data.get("kind") == "image" and not h.open and h.data.get("path")
@@ -1567,9 +1574,28 @@ class Space:
             return
         if h.open:
             return
-        vx, vy = hand.velocity()
-        h.vx, h.vy = vx * 1.15, vy * 1.15
-        h.spin = max(-9.0, min(9.0, vx * 0.0021))
+        h.home, h.homing = (h.x, h.y), False
+
+    def _clap(self, act, now: float):
+        if len(act) == 2:
+            a, b = act[0][1], act[1][1]
+            size = max(30.0, (_d(a.pts[0], a.pts[9]) + _d(b.pts[0], b.pts[9])) / 2)
+            gap = _d(a.pts[9], b.pts[9]) / size
+            self._gaps = [g for g in self._gaps if now - g[0] < 0.5] + [(now, gap)]
+        else:
+            gap = self._gaps[-1][1] if self._gaps and now - self._gaps[-1][0] < 0.2 else 9.0
+            if gap > 2.6:
+                return
+        if gap < 2.6 and any(g - gap > 1.4 for _, g in self._gaps) and now - self._clap_t > 1.2:
+            self._clap_t, self._gaps = now, []
+            op = self._opened()
+            if op is not None:
+                self._set_open(op, False)
+            for _, h in act:
+                h.held = None
+            for c in self.cards:
+                c.held = False
+            self.arrange()
 
     def _interact(self, now: float, mouse: bool = False):
         self._layout_buttons()
@@ -1606,6 +1632,8 @@ class Space:
                     self._wpos[i] = h.pos
                     self.wake()
                 self._wpos.setdefault(i, h.pos)
+        if not mouse:
+            self._clap(act, now)
         for i, h in act:
             rise, fall = h._edge
             if rise:
@@ -1618,7 +1646,7 @@ class Space:
                 if not c.open:
                     _learn(c, now)
                     c._htx, c._hty = h.pos[0] + h.grab_off[0], h.pos[1] + h.grab_off[1]      # step() glides the card there every screen frame
-                else:                                          # drag the open picture / scroll the open note
+                elif c.open:                                   # drag the open picture / scroll the open note
                     dx, dy = h.pos[0] - h.last[0], h.pos[1] - h.last[1]
                     if c.data["kind"] == "image" and c.zoom > 1.001:
                         c.vcx -= dx / (c.w * c.zoom)
@@ -1644,30 +1672,6 @@ class Space:
 
         if not mouse:
             self._gestures(act, now)
-
-        # claw: pull every free card into an orbit around the palm
-        claw = next((h for _, h in act if h.claw and not h.pinching), None)
-        self._claw_n = 0
-        if claw is not None and self._opened() is None:
-            free = [c for c in self.cards if not c.held and not c.open]
-            for j, c in enumerate(free):
-                a = 2 * math.pi * j / max(1, len(free)) + now * 0.6
-                r = 120 + 26 * (j // 8)
-                c._target = (claw.palm[0] + math.cos(a) * r, claw.palm[1] + math.sin(a) * r)
-            self._claw_n = len(free)
-        else:
-            for c in self.cards:
-                c._target = None
-        # open-palm swipe pushes nearby cards
-        if self._opened() is None and now - self._swipe_t > 0.9:
-            for _, h in act:
-                if h.open and h.speed > 900 and not mouse:
-                    for c in self.cards:
-                        if not c.held and _d(h.palm, (c.x, c.y)) < 170:
-                            d = max(1.0, _d(h.palm, (c.x, c.y)))
-                            c.vx += (c.x - h.palm[0]) / d * min(h.speed, 2200) * 0.5
-                            c.vy += (c.y - h.palm[1]) / d * min(h.speed, 2200) * 0.5
-                            c.homing = False
 
     # ── open-hand gestures: swipe · flat palm = pause · twist = volume ────────────────
     def _gesture_reset(self, h: Hand):
@@ -2038,45 +2042,15 @@ class Space:
                     c.x += (c._htx - c.x) * ea
                     c.y += (c._hty - c.y) * ea
                 continue
-            tgt = c._target
-            if tgt is not None:                                  # claw orbit: critically-damped spring
-                c.vx += (tgt[0] - c.x) * 38 * dt
-                c.vy += (tgt[1] - c.y) * 38 * dt
-                damp = math.exp(-9 * dt)
-                c.vx *= damp
-                c.vy *= damp
-            elif c.homing:                                       # fly back to the grid slot
-                c.vx += (c.home[0] - c.x) * 42 * dt
-                c.vy += (c.home[1] - c.y) * 42 * dt
-                damp = math.exp(-10 * dt)
-                c.vx *= damp
-                c.vy *= damp
-                if _d((c.x, c.y), c.home) < 1.5 and math.hypot(c.vx, c.vy) < 20:
-                    c.x, c.y, c.vx, c.vy, c.homing = c.home[0], c.home[1], 0.0, 0.0, False
-            else:
-                damp = math.exp(-1.25 * dt)
-                c.vx *= damp
-                c.vy *= damp
-                c.phase += dt
-                if hands_on and math.hypot(c.vx, c.vy) < 40:     # gentle floating — only while a hand is in view, so an idle screen costs nothing
-                    c.y += math.sin(c.phase * 1.3) * 4 * dt
-            c.x += c.vx * dt
-            c.y += c.vy * dt
-            hw, hh = c.w / 2, c.h / 2
-            top, bot = 96 + hh, self.h - 40 - hh
-            if c.x < hw:
-                c.x, c.vx = hw, abs(c.vx) * 0.72
-            elif c.x > self.w - hw:
-                c.x, c.vx = self.w - hw, -abs(c.vx) * 0.72
-            if c.y < top:
-                c.y, c.vy = top, abs(c.vy) * 0.72
-            elif c.y > bot:
-                c.y, c.vy = bot, -abs(c.vy) * 0.72
-            c.angle += c.spin * dt
-            c.spin *= math.exp(-2.2 * dt)
-            if abs(c.spin) < 0.4:                                # settle upright (nearest turn)
-                c.angle = (c.angle + math.pi) % (2 * math.pi) - math.pi
-                c.angle *= math.exp(-3.5 * dt)
+            if c.homing:
+                ea = 1.0 - math.exp(-16 * dt)
+                c.x += (c.home[0] - c.x) * ea
+                c.y += (c.home[1] - c.y) * ea
+                if _d((c.x, c.y), c.home) < 1.0:
+                    (c.x, c.y), c.homing = c.home, False
+            c.vx = c.vy = c.spin = c.angle = 0.0
+            c.x = max(c.w / 2, min(self.w - c.w / 2, c.x))
+            c.y = max(96 + c.h / 2, min(self.h - 40 - c.h / 2, c.y))
 
     @property
     def hint(self) -> str:
@@ -2102,6 +2076,6 @@ class Space:
             return "Tap cards to select them · Copy / Cut / Delete / Rename / Extract · Paste goes into this folder · Done = leave select mode"
         if self._claw_n:
             return "Claw: open your hand to release the cards"
-        return "Pinch = grab · tap a folder to go in · tap a picture to enlarge · claw = pull cards · fist (hold) = up one folder"
+        return "Pinch = grab · tap a folder to go in · tap a picture to enlarge · pinch + drag = move a card · clap = arrange · fist (hold) = up one folder"
 
 #by ASDcuber
