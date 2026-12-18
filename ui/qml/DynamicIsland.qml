@@ -37,13 +37,13 @@ Item {
     readonly property color cRed: "#ff453a"
 
     // ── data ────────────────────────────────────────────────────────────────────
-    readonly property var md: backend.media
-    readonly property var wx: backend.weather
-    readonly property var nt: backend.notice
-    readonly property var today: backend.today
-    readonly property var sy: backend.system
+    readonly property var md: backend ? backend.media : ({})
+    readonly property var wx: backend ? backend.weather : ({})
+    readonly property var nt: backend ? backend.notice : ({})
+    readonly property var today: backend ? backend.today : ({})
+    readonly property var sy: backend ? backend.system : ({})
     readonly property bool music: md.music === true
-    property color accent: backend.accent
+    property color accent: backend ? backend.accent : "#000000"
     Behavior on accent { ColorAnimation { duration: 650; easing.type: Easing.InOutQuad } }
     property date clockNow: new Date()
     property real nowMs: Date.now()
@@ -752,7 +752,7 @@ Item {
                             }
                         }
                         Repeater {
-                            model: backend.calendar
+                            model: backend ? backend.calendar : []
                             Item {
                                 required property int index
                                 required property var modelData

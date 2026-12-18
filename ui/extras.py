@@ -15,6 +15,7 @@ Dashboard|Boshqaruv paneli|Панель
 Phone|Telefon|Телефон
 Smart Home|Aqlli uy|Умный дом
 Hand Space|Qo‘l maydoni|Пространство рук
+Logs|Loglar|Логи
 Voice & AI|Ovoz va AI|Голос и ИИ
 Settings|Sozlamalar|Настройки
 Your AI Assistant|Sizning AI yordamchingiz|Ваш ИИ-помощник
@@ -165,6 +166,21 @@ class _Overlay(QWidget):
             self.shut()
 
 
+def _toggle_sounds(win):
+    from ui import uifx
+    on = not uifx.enabled()
+    uifx.set_enabled(on)
+    if on:
+        uifx.play("open")
+    win._toast("UI sounds " + ("on" if on else "off"))
+
+
+def _toggle_spin(win):
+    on = not bool(read_cfg().get("border_spin", True))
+    patch_cfg(border_spin=on)
+    win._toast("Border light " + ("on" if on else "off"))
+
+
 class Palette(_Overlay):
     def __init__(self, win, tour):
         super().__init__(win, 520)
@@ -178,7 +194,7 @@ class Palette(_Overlay):
         self.input.installEventFilter(self)
         self.list.itemClicked.connect(lambda _: self._run())
         pages = (("Home", "home"), ("Chat", "chat"), ("Dashboard", "dashboard"), ("Phone", "phone"),
-                 ("Smart Home", "smarthome"), ("Hand Space", "space"))
+                 ("Smart Home", "smarthome"), ("Hand Space", "space"), ("Logs", "logs"))
         sets = (("General", "general"), ("Appearance", "appearance"), ("Voice & AI", "voice"),
                 ("Gestures", "gestures"), ("Modules", "modules"), ("Face ID", "face"), ("Plugins", "plugins"),
                 ("Nudges", "nudges"), ("Memory", "memory"), ("About", "about"))
@@ -187,7 +203,9 @@ class Palette(_Overlay):
         self.items += [(("Mute / unmute microphone",), lambda: win.toggle_mute()),
                        (("Full screen",), lambda: win.toggle_fullscreen()),
                        (("Remote control (phone)",), lambda: win.open_remote()),
-                       (("Show the tour",), lambda: tour.begin())]
+                       (("Show the tour",), lambda: tour.begin()),
+                       (("UI sounds on / off",), lambda: _toggle_sounds(win)),
+                       (("Spinning border light on / off",), lambda: _toggle_spin(win))]
         self.items += [((n,), lambda c=c: set_language(win, c))
                        for n, c in (("English", "en"), ("O‘zbekcha", "uz"), ("Русский", "ru"))]
         self.shown = []

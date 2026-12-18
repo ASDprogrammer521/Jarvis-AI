@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 
 from ui.fx import GlassCard, GlowButton, Toggle, fade_in, mix
 from ui.hover import TILT
+from ui.polish import is_lite
 from ui.theme import C, T, qcol, rgba
 
 
@@ -118,6 +119,11 @@ def draw_icon(p: QPainter, kind: str, r: QRectF, color: QColor, w: float = 1.8) 
         for i, (x, top) in enumerate(((-4.5, -7), (-1.5, -10), (1.5, -10), (4.5, -7))):
             p.drawLine(QPointF(x, 0), QPointF(x, top))
         p.drawLine(QPointF(-6, 5), QPointF(-10, 0))
+    elif kind == "terminal":
+        p.drawRoundedRect(QRectF(-10, -8, 20, 16), 3, 3)
+        p.drawLine(QPointF(-6, -3), QPointF(-2.5, 0))
+        p.drawLine(QPointF(-2.5, 0), QPointF(-6, 3))
+        p.drawLine(QPointF(0, 3.5), QPointF(5.5, 3.5))
     elif kind == "house":
         path.moveTo(-10, 0)
         path.lineTo(0, -9)
@@ -351,17 +357,42 @@ class MetricTile(QWidget):
         self._pct = 0.0
         self._disp = 0.0
         self._text = "--"
+        self._num = None                                  # (prefix, number, suffix, decimals) of the text we count towards
+        self._num_disp = 0.0
         self._tm = QTimer(self)
         self._tm.timeout.connect(self._tick)
         self._tm.start(60)
 
     def set_value(self, pct: float, text: str):
         self._pct = max(0.0, min(100.0, pct))
+        m = re.match(r"^(\D*?)(-?\d+(?:\.(\d+))?)(.*)$", str(text), re.S)
+        if m:                                             # "68%" -> count 62 -> 63 -> ... -> 68 instead of jumping
+            first = self._num is None
+            self._num = (m.group(1), float(m.group(2)), m.group(4), len(m.group(3) or ""))
+            if first or is_lite():
+                self._num_disp = self._num[1]
+        else:
+            self._num = None
         self._text = text
 
+    def _shown_text(self) -> str:
+        if self._num is None:
+            return self._text
+        pre, _, suf, dec = self._num
+        return f"{pre}{self._num_disp:.{dec}f}{suf}"
+
     def _tick(self):
-        if abs(self._pct - self._disp) > 0.1 and self.isVisible():
+        if not self.isVisible():
+            return
+        moving = abs(self._pct - self._disp) > 0.1
+        if moving:
             self._disp += (self._pct - self._disp) * 0.18
+        if self._num is not None and abs(self._num[1] - self._num_disp) > 0.02:
+            self._num_disp += (self._num[1] - self._num_disp) * 0.22
+            if abs(self._num[1] - self._num_disp) <= 0.05:
+                self._num_disp = self._num[1]
+            moving = True
+        if moving:
             self.update()
 
     def paintEvent(self, _):
@@ -379,7 +410,7 @@ class MetricTile(QWidget):
         p.drawArc(ring, 90 * 16, int(-self._disp / 100 * 360 * 16))
         p.setPen(qcol(C.TEXT))
         p.setFont(font(10, QFont.Weight.Bold))
-        p.drawText(ring, Qt.AlignmentFlag.AlignCenter, self._text)
+        p.drawText(ring, Qt.AlignmentFlag.AlignCenter, self._shown_text())
         p.setPen(qcol(C.TEXT_DIM))
         f = font(8, QFont.Weight.DemiBold)
         f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2)

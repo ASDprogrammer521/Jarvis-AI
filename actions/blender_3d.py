@@ -30,7 +30,7 @@ from actions._common import cfg, log, open_path, output_dir, safe_name, unique_p
 
 _HERE = Path(__file__).resolve().parent
 _LOCK = threading.Lock()
-_MAX_ATTEMPTS = 3
+_MAX_ATTEMPTS = 4
 _HISTORY_KEEP = 12
 _VERSION_CACHE: dict[str, str] = {}
 
@@ -243,14 +243,16 @@ def check_code(code: str) -> str:
 
 
 def _api_reference() -> str:
-    try:
-        tree = ast.parse((_HERE / "_blender_lib.py").read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "API_REFERENCE" for t in node.targets):
-                return str(ast.literal_eval(node.value)).strip()
-    except Exception:                                                      # noqa: BLE001
-        pass
-    return ""
+    found = []
+    for file, var in (("_blender_lib.py", "API_REFERENCE"), ("_blender_pro.py", "REFERENCE")):
+        try:
+            tree = ast.parse((_HERE / file).read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == var for t in node.targets):
+                    found.append(str(ast.literal_eval(node.value)).strip())
+        except Exception:                                                  # noqa: BLE001
+            pass
+    return "\n\n".join(found)
 
 
 _RULES = """You are Jarvis' Blender modeller. You write a short Python script that builds or edits a 3D model with the `jb` helper library.
@@ -258,10 +260,15 @@ _RULES = """You are Jarvis' Blender modeller. You write a short Python script th
 OUTPUT: only Python code. No explanations, no markdown fences.
 ALREADY AVAILABLE (do not import them): jb, bpy, bmesh, math, random, Vector, Euler, Matrix. Importing anything else (os, sys, subprocess…) or calling open() is forbidden and the script will be rejected.
 Build with jb helpers. ALWAYS keep the object that every jb shape returns in a Python variable and pass THAT VARIABLE on (jb.bevel(top, 0.01), parent=table, jb.boolean(a, b)). Never write object names as code inside a string such as "bpy.data.objects['X']", and never use bpy.data.objects[...] at all. Use only the colour names from the API reference or "#rrggbb" hex codes.
-Organic things (donut, fruit, rocket, animal, character) are built from jb.torus / jb.sphere / jb.lathe / jb.cone / jb.cylinder, scaled and combined; keep them simple, 5-15 parts.
+Organic things (donut, fruit, rocket, animal, character) are built from jb.torus / jb.sphere / jb.lathe / jb.cone / jb.cylinder, scaled and combined. Give them all their recognisable parts.
 Do not call bpy.ops.* (render/wm/script are blocked) and do not add a camera, rendering or saving: Jarvis does that. Lights and background are automatic too; the only exception is that for a finished character or showpiece you may end the script with jb.showcase("#rrggbb") to give it a coloured studio backdrop.
 
-QUALITY – make it look like a real, recognisable, good-looking model, not a pile of boxes:
+CARS: for any car call jb.car(...) first (never build a car body from boxes), pick the closest style and paint, then add only what is special about the request and end with jb.showcase("#1b1f27", floor=True). To "make a car more detailed" or redo a boxy car in edit mode, delete the old parts and call jb.car.
+
+QUALITY – PROFESSIONAL level is the default: a recognisable, richly detailed model, not a pile of boxes:
+ • plan the silhouette first, then secondary shapes, then small details: usually 40-250 parts.
+ • curved bodies come from jb.loft, jb.lathe and jb.tube; jb.bevel every hard box; use 32-48 segments on round parts.
+ • PBR materials with contrast (painted metal roughness 0.25, chrome metallic 1, rubber roughness 0.85, dark glass).
  • real-world proportions in metres (person ≈ 1.75 m, door ≈ 2 m, chair seat ≈ 0.45 m), standing on the ground at z = 0 (use bottom=0 for the lowest parts).
  • many distinct, well-named parts ("Door", "Roof", "Wheel_FL"), details (handles, trims, windows, buttons, screws), jb.bevel on hard edges.
  • believable colours and materials (jb.mat for metal, glass, wood, glowing parts), not everything the same grey.
@@ -269,7 +276,7 @@ QUALITY – make it look like a real, recognisable, good-looking model, not a pi
  • keep it light: at most ~300 objects and a few thousand vertices per shape; it must run in well under 30 seconds.
 
 CHARACTERS AND CREATURES: for any person, zombie, soldier, robot, humanoid monster or NPC call jb.humanoid(...) first (it makes a complete faceted low-poly figure), then adjust parts by name or add props with jb.limb / jb.blob (hat, sword, backpack, wings, horns, tail, spikes). For animals and other creatures build the body with jb.blob and the legs, neck, tail and horns with jb.limb. These faceted, flat-shaded parts give the modern low-poly look; do not build characters out of plain boxes.
-LOW-POLY STYLE: few sides (5-8), flat shading (smooth=False), a small jitter for a hand-made look, two or three well-chosen colours per object, one glowing accent (emission) where it suits.
+LOW-POLY STYLE (only when the user asks for low-poly, or for characters): few sides (5-8), flat shading (smooth=False), a small jitter for a hand-made look, two or three well-chosen colours per object, one glowing accent (emission) where it suits.
 If a reference image is attached, copy its subject, proportions, colour palette and art style as closely as the jb helpers allow.
 
 MODES
@@ -328,15 +335,21 @@ def _image_part(path):
         return None
 
 
+def _hint(error: str) -> str:
+    if "unexpected keyword" in error or "has no" in error:
+        return "\nUse ONLY the functions and keyword arguments written in the API REFERENCE."
+    return ""
+
+
 def _ask_llm(request: str, mode: str, scene: list | None, previous: str = "", error: str = "", image=None) -> str:
     from core import gemini
     parts = [_RULES, "API REFERENCE\n" + _api_reference(), f"MODE: {mode}"]
     if mode == "edit":
-        parts.append("SCENE (objects that already exist):\n" + json.dumps((scene or [])[:70], separators=(",", ":"))[:6000])
+        parts.append("SCENE (objects that already exist):\n" + json.dumps([{"name": r.get("name"), "dim": r.get("dim")} for r in (scene or [])[:300]], separators=(",", ":"))[:16000])
     parts.append(f"REQUEST: {request}")
     if previous and error:
         parts.append("YOUR PREVIOUS SCRIPT FAILED.\n--- script ---\n" + previous[-9000:] + "\n--- error ---\n" + error[-1500:] +
-                     "\nFix it and return the complete corrected script.")
+                     "\nFix it and return the complete corrected script." + _hint(error))
     prompt = "\n\n".join(parts)
     part = _image_part(image) if image else None
     contents = [part, "A reference image is attached: model what it shows.\n\n" + prompt] if part is not None else prompt
@@ -400,8 +413,8 @@ def _flag(v, default=True) -> bool:
 
 
 def _res(p: dict) -> tuple[int, int]:
-    w = int(_num(p.get("width")) or 960)
-    h = int(_num(p.get("height")) or 720)
+    w = int(_num(p.get("width")) or 1280)
+    h = int(_num(p.get("height")) or 960)
     return max(160, min(w, 3840)), max(120, min(h, 2160))
 
 
@@ -423,6 +436,7 @@ def _finish(p: dict, paths: dict, headline: str, res: dict, player=None) -> str:
         png, err = _render(paths, _preview_view(p), _res(p), int(_num(p.get("samples")) or 48))
         if png is not None:
             msg += f" Preview: {png}."
+            log(f"[Blender] ✅ Preview: {png}", player)
             if _flag(p.get("show"), True):
                 open_path(png)
         else:
@@ -610,6 +624,7 @@ def _render_action(p: dict, player=None) -> str:
     png, rerr = _render(paths, _preview_view(p), _res(p), int(_num(p.get("samples")) or 64))
     if png is None:
         return f"The render failed, sir: {rerr}"
+    log(f"[Blender] ✅ Preview: {png}", player)
     if _flag(p.get("show"), True):
         open_path(png)
     return f"Rendered the {_preview_view(p)} view: {png}"

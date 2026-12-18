@@ -201,6 +201,7 @@ class InputBar(GlassCard):
 
     def __init__(self, parent=None, attach: bool = True):
         super().__init__(parent, radius=30, tint=150, accent=C.PRI)
+        self.spin_always = True
         self.setFixedHeight(62)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 0, 10, 0)

@@ -1516,7 +1516,7 @@ class MainWindow(QMainWindow):
         sl.addSpacing(14)
         self.nav: dict = {}
         for key, icon, label in (("home", "home", "Home"), ("chat", "chat", "Chat"), ("dashboard", "dashboard", "Dashboard"),
-                                 ("phone", "phone", "Phone"), ("smarthome", "house", "Smart Home"), ("space", "hand", "Hand Space"), ("voice", "mic", "Voice & AI"), ("settings", "gear", "Settings")):
+                                 ("phone", "phone", "Phone"), ("smarthome", "house", "Smart Home"), ("space", "hand", "Hand Space"), ("logs", "terminal", "Logs"), ("voice", "mic", "Voice & AI"), ("settings", "gear", "Settings")):
             b = NavItem(icon, label)
             b.setFixedHeight(46)
             b.clicked.connect(lambda _=False, k=key: self._nav(k))
@@ -1646,6 +1646,9 @@ class MainWindow(QMainWindow):
         self.space_page.toast.connect(self._toast)
         self.space_page.open_requested.connect(lambda: self.module_command("hand_space", "show"))
         self.pages.addWidget(self.space_page)
+        from ui.log_page import LogPage
+        self.log_page = LogPage()
+        self.pages.addWidget(self.log_page)
         col.addWidget(self.pages, 1)
         root.addLayout(col, 1)
 
@@ -1862,7 +1865,7 @@ class MainWindow(QMainWindow):
             self.dash.tick(_metrics.snapshot())
 
     def _nav(self, key: str):
-        if key in ("home", "chat", "dashboard", "phone", "smarthome", "space"):
+        if key in ("home", "chat", "dashboard", "phone", "smarthome", "space", "logs"):
             self._goto(key)
         elif key == "voice":
             self.open_settings("voice")
@@ -1872,7 +1875,7 @@ class MainWindow(QMainWindow):
 
     def _goto(self, key: str):
         self._page = key
-        self.pages.setCurrentIndex({"home": 0, "chat": 1, "dashboard": 2, "phone": 3, "smarthome": 4, "space": 5}[key])
+        self.pages.setCurrentIndex({"home": 0, "chat": 1, "dashboard": 2, "phone": 3, "smarthome": 4, "space": 5, "logs": 6}[key])
         self._sync_nav()
 
     def _sync_nav(self):
@@ -2944,6 +2947,16 @@ class MainWindow(QMainWindow):
         text = text.strip()
         if not text:
             return
+        try:                                                           # the Logs page lists these too
+            from core.console import record
+            if text.startswith("ERR:"):
+                record("❌ " + text[4:].strip(), "Error")
+            elif text.startswith("SYS:"):
+                record(text[4:].strip(), "System")
+            else:
+                record(text, "Chat")
+        except Exception:                                              # noqa: BLE001
+            pass
         if text.startswith("You:"):
             self.add_activity("You asked: " + text[4:].strip())
         elif text.startswith("SYS:"):

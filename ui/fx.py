@@ -9,7 +9,7 @@ from PyQt6.QtCore import (
     QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QCursor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRegion,
+    QBrush, QColor, QConicalGradient, QCursor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRegion,
     QGradient, QPolygonF, QRadialGradient, QSurfaceFormat,
 )
 from PyQt6.QtWidgets import (
@@ -271,6 +271,43 @@ class GlassCard(QWidget):
         self._hz = None
         self._hk = None
         self._hr = None
+        self.spin_always = False        # a light keeps circling the border (set it on a card that should feel "alive")
+        self._ang = 0.0
+        self._sk = None
+
+    def _spin_allowed(self) -> bool:
+        return not is_lite() and bool(read_cfg().get("border_spin", True))
+
+    def _spin_tick(self):
+        idle = not self.spin_always and self._hv <= 0.01 and not self.underMouse()
+        if not self.isVisible() or idle or not self._spin_allowed():
+            self._sk.stop()
+        else:
+            self._ang = (self._ang + 3.2) % 360.0
+        self.update(self._border_region())
+
+    def _spin_start(self):
+        if self._sk is None:
+            self._sk = QTimer(self)
+            self._sk.setInterval(40)
+            self._sk.timeout.connect(self._spin_tick)
+        if not self._sk.isActive() and self._spin_allowed():
+            self._sk.start()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.spin_always:
+            self._spin_start()
+
+    def _border_region(self):
+        w, h = self.width(), self.height()
+        if w < 12 or h < 12:
+            return QRegion(0, 0, max(w, 1), max(h, 1))
+        r = int(self.radius)
+        reg = QRegion(0, 0, w, h).subtracted(QRegion(3, 3, w - 6, h - 6))      # the border ring only, not the whole card
+        for cx, cy in ((0, 0), (w - r, 0), (0, h - r), (w - r, h - r)):
+            reg = reg.united(QRegion(cx, cy, r, r))
+        return reg
 
     def inner_radius(self, pad: float) -> float:
         return T.nest(self.radius, pad)
@@ -279,6 +316,7 @@ class GlassCard(QWidget):
         super().enterEvent(e)
         if not is_lite():
             self._glow(True)
+            self._spin_start()
 
     def leaveEvent(self, e):
         super().leaveEvent(e)
@@ -377,6 +415,16 @@ class GlassCard(QWidget):
         p.setPen(QPen(QBrush(bg), 1.1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
+        if self._sk is not None and self._sk.isActive() and (self.spin_always or self._hv > 0.01):
+            k = 1.0 if self.spin_always else self._hv
+            cg = QConicalGradient(r.center(), -self._ang)           # a comet of light travelling round the border
+            head = self.accent or C.PRI
+            cg.setColorAt(0.00, qcol(head, int(230 * k)))
+            cg.setColorAt(0.10, qcol(C.ACC, int(150 * k)))
+            cg.setColorAt(0.30, qcol(head, 0))
+            cg.setColorAt(1.00, qcol(head, 0))
+            p.setPen(QPen(QBrush(cg), 1.6))
+            p.drawPath(path)
         if self._hv > 0.01:
             g = QRadialGradient(self._hp, 150)
             g.setColorAt(0.0, qcol(C.PRI, int(235 * self._hv)))

@@ -5,6 +5,7 @@ import random
 import re
 import time
 
+from PyQt6 import sip
 from PyQt6.QtCore import (
     QElapsedTimer, QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer,
     QVariantAnimation,
@@ -445,8 +446,16 @@ def _tip() -> _Glass:
     return t
 
 
-def _ring() -> _Ring:
+def _live_ring():
+    """The ring is a child of whatever window it last marked, so Qt may already have deleted it."""
     r = _STATE.get("ring")
+    if r is not None and sip.isdeleted(r):
+        r = _STATE["ring"] = None
+    return r
+
+
+def _ring() -> _Ring:
+    r = _live_ring()
     if r is None:
         r = _STATE["ring"] = _Ring()
     return r
@@ -521,12 +530,12 @@ class _Hub(QObject):
             self._focus_in(o, ev)
             return False
         if t == _FOUT:
-            r = _STATE.get("ring")
+            r = _live_ring()
             if r is not None and r.cur is o:
                 r.drop()
             return False
         if t == _HIDE:
-            r = _STATE.get("ring")
+            r = _live_ring()
             if r is not None and r.cur is o:
                 r.drop()
             return False
@@ -558,7 +567,7 @@ class _Hub(QObject):
 
     def _focus_in(self, o, ev):
         if ev.reason() not in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
-            r = _STATE.get("ring")
+            r = _live_ring()
             if r is not None and r.isVisible():
                 r.drop()
             return
@@ -578,6 +587,11 @@ def install(app: QApplication) -> None:
     hub = _Hub(app)
     _STATE["hub"] = hub
     app.installEventFilter(hub)
+    try:
+        from ui import uifx
+        uifx.install(app)
+    except Exception:                                                  # noqa: BLE001
+        pass
     theme.THEME_HOOKS.append(_snapshot)
     clock = QTimer(app)
     clock.setInterval(20000)

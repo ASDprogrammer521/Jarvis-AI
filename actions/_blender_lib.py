@@ -353,7 +353,10 @@ def _smooth_polys(ob, mode):
 
 
 def _place(ob, name=None, loc=None, rot=None, scale=None, color=None, material=None, metallic=None, roughness=None,
-           smooth=False, parent=None, bottom=None):
+           smooth=False, parent=None, bottom=None, emission=None, emission_strength=None, alpha=None, glass=None,
+           ior=None, **ignored):
+    if ignored:
+        print("[jb] ignored unknown arguments:", ", ".join(sorted(ignored)))
     if name:
         ob.name = str(name)
     if loc is not None:
@@ -368,6 +371,14 @@ def _place(ob, name=None, loc=None, rot=None, scale=None, color=None, material=N
         assign(ob, _auto_mat(color, 0.0 if metallic is None else float(metallic), 0.5 if roughness is None else float(roughness)))
     elif metallic is not None or roughness is not None:
         assign(ob, _auto_mat("gray", 0.0 if metallic is None else float(metallic), 0.5 if roughness is None else float(roughness)))
+    if any(v is not None for v in (emission, emission_strength, alpha, glass, ior)):
+        data = getattr(ob, "data", None)
+        if data is not None and hasattr(data, "materials"):
+            base = data.materials[0] if len(data.materials) else None
+            own = base.copy() if base else bpy.data.materials.new(f"{ob.name}_mat")
+            _apply_props(own, color=color, metallic=metallic, roughness=roughness, emission=emission,
+                         emission_strength=emission_strength, alpha=alpha, glass=glass, ior=ior)
+            assign(ob, own)
     if smooth and ob.type == "MESH":
         _smooth_polys(ob, smooth)
     if bottom is not None and ob.type in _GEOMETRY:
@@ -711,9 +722,11 @@ def humanoid(name="Human", style="human", pose="stand", height=1.75, build=1.0, 
     return g
 
 
-def showcase(bg="#2f4a3a", strength=0.8, light=1.0):
+def showcase(bg="#2f4a3a", strength=0.8, light=1.0, floor=False):
     """Studio look for a finished model: a solid coloured background and key / fill / rim lights framed to the model."""
     sky(bg, strength)
+    if floor and bpy.data.objects.get("Studio_Floor") is None:
+        ground(size=300, color=bg, name="Studio_Floor", roughness=0.35, z=-0.002)
     studio(light)
     return True
 
@@ -830,8 +843,8 @@ def duplicate(ob, name=None, linked=False, **kw):
 
 
 def ring(ob, count=8, radius=1.0, center=(0, 0, 0), face_out=True):
-    ob = _ob(ob)
     """Spread `count` objects on a circle: the original takes the first slot, copies fill the rest. Returns all of them."""
+    ob = _ob(ob)
     cx, cy, cz = _v3(center)
     n = max(1, int(count))
     out = []
@@ -938,6 +951,11 @@ def transform(target, loc=None, rot=None, scale=None, move=None, rotate=None, sc
 
 
 def delete(target):
+    if isinstance(target, str) and target.strip().lower() in ("all", "*", "everything"):
+        doomed = [o for o in _scene().objects if not o.get(_STAGE)]     # empty groups too
+        for ob in doomed:
+            bpy.data.objects.remove(ob, do_unlink=True)
+        return len(doomed)
     victims = []
     for ob in find(target):
         victims.append(ob)
@@ -1001,7 +1019,7 @@ def bounds(include_ground=False):
     return lo, hi
 
 
-def describe(limit=80):
+def describe(limit=400):
     rows = []
     for ob in _scene().objects:
         if ob.get(_STAGE):
@@ -1302,3 +1320,9 @@ def namespace():
     import sys
     return {"__name__": "jarvis_blender_script", "bpy": bpy, "bmesh": bmesh, "math": math, "random": random,
             "Vector": Vector, "Euler": Euler, "Matrix": Matrix, "jb": sys.modules[__name__]}
+
+
+# forgiving arguments, loft() and car() live in _blender_pro.py
+import sys as _sys
+import _blender_pro
+_blender_pro.install(_sys.modules[__name__])

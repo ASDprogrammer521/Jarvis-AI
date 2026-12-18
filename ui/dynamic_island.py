@@ -37,7 +37,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, QSize, QTimer, QUrl, Qt, pyqtProperty, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QCoreApplication, QObject, QPointF, QRect, QRectF, QSize, QTimer, QUrl, Qt, pyqtProperty, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QRegion, QSurfaceFormat
 
 from core import media_session, space_feeds
@@ -559,6 +559,8 @@ class QmlIsland:
         if view.status() == QQuickView.Status.Error or view.rootObject() is None:
             raise RuntimeError("; ".join(e.toString() for e in view.errors()) or "DynamicIsland.qml did not load")
         self.backend.hideRequested.connect(self._hide_forever)
+        # unload the scene while `backend` is still alive, otherwise QML logs "property of null" on exit
+        QCoreApplication.instance().aboutToQuit.connect(lambda: view.setSource(QUrl()))
         self.backend.place()
 
     # ── lifecycle ────────────────────────────────────────────────────────────────

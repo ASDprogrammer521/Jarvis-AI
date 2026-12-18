@@ -2221,8 +2221,9 @@ def _install_memory_tuning(app):
 
 
 def main():
-    from core.console import install_terminal_styling
+    from core.console import install_log_capture, install_terminal_styling
     install_terminal_styling()
+    install_log_capture()
     threading.Thread(target=_prewarm_heavy_imports, daemon=True, name="prewarm").start()
     ui = JarvisUI()
     shutdown_requested = threading.Event()
