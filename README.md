@@ -32,6 +32,7 @@ I build it in my free time. If it saves you a few minutes, a ⭐ on the repo gen
 - [🚀 Getting started](#-getting-started)
 - [✨ What's new](#-whats-new)
 - [🧠 What Jarvis can do](#-what-jarvis-can-do)
+- [🤖 Screen agent and learned skills](#-screen-agent-and-learned-skills)
 - [🎤 Voice, camera and offline mode](#-voice-camera-and-offline-mode)
 - [✋ Hand Space and Dynamic Island](#-hand-space-and-dynamic-island)
 - [🧊 3D with Blender](#-3d-with-blender)
@@ -75,6 +76,9 @@ To publish a release, push a tag (`git tag v1.0.1`, then `git push origin v1.0.1
 
 ## ✨ What's new
 
+- 🤖 **Screen agent (experimental).** For jobs no built-in tool covers, Jarvis can now work the mouse and keyboard itself.
+- 🧠 **Learned skills.** A task that succeeds is saved and can be repeated with far fewer AI calls.
+- 🖼️ **Discord server icon.** The bot can change it in one command.
 - 🎨 **10 themes.** Jarvis, Iron Man, Neon, Minimal, Emerald, Sunset, Arc Reactor, Matrix, Sakura and Daylight. There's also **Automatic day / night**: Daylight from 07:00 to 19:00, then your own theme in the evening.
 - 🎬 **Boot intro.** A short start-up sequence when Jarvis opens. Click or press any key to skip it, or turn it off in Settings.
 - 🔊 **Voice ring.** A ring around the 3D model that moves with Jarvis' voice and mouth shapes while he talks.
@@ -96,12 +100,13 @@ Just say it, or type it. Here are the main areas.
 | 💪 **Fitness** | A live workout coach for push-ups, squats, sit-ups, pull-ups and plank, with form checks, rest timers and a weekly chart. Meals by text or photo. |
 | 🎮 **Media and games** | Spotify control, YouTube summaries, a video player inside the HUD, Steam / Epic updates, a game overlay with timers. |
 | 🌍 **Info** | Web search, weather, flights, calculator, units, live currency. |
+| 🤖 **Screen agent** | Multi-step jobs inside apps that have no tool of their own. It remembers the ones that worked. |
 | 💻 **Code** | Write, edit and run code, or build a multi-file project. |
 | 🏠 **Smart home** | Shelly, Tasmota, WLED, Tuya, IP cameras and wake-on-LAN, on your local network only. |
 
 Every tool is just a file in `actions/`, so adding your own is easy. Heavy libraries (PowerPoint, Word, PDF, OpenCV…) load only when you actually use them, which keeps start-up fast.
 
-🛡️ **Safety first:** shutdown, restart and sending messages need a click on screen. Most changes can be reversed by saying "undo".
+🛡️ **Safety first:** shutdown, restart, sending messages and risky screen-agent steps need a click on screen. Most changes can be reversed by saying "undo".
 
 **Other things worth knowing**
 
@@ -110,6 +115,42 @@ Every tool is just a file in `actions/`, so adding your own is easy. Heavy libra
 - 🙂 **Face lock:** Settings → Face ID → *Lock Jarvis with my face*. It needs a saved face and a PIN. A photo may fool it, so don't treat it as real security.
 - 🧩 **Profiles and plugins:** `home`, `work` and `game` profiles change the HUD and the voice style. To add a plugin, drop a `.py` file into `plugins/` (see `plugins/_template.py`).
 - 🔄 **Self-update:** Jarvis checks GitHub for new versions and can install them for you.
+
+## 🤖 Screen agent and learned skills
+
+> **Experimental.** It can misread the screen and click the wrong thing. Watch it, especially the first time.
+
+When no built-in tool fits, Jarvis takes the cheapest route that works:
+
+1. **A built-in tool**, if there is one.
+2. **A learned skill**, if you have done this exact task before.
+3. **Keyboard only.** Gemini plans the steps without seeing the screen, then one screenshot checks the result.
+4. **Look and act.** Screenshot, decide, click or type, and repeat until it is done.
+
+**Try saying**
+
+| Say | What happens |
+| --- | ------------ |
+| "Open Notepad and write hello" | Mostly keyboard, then a check |
+| "Turn on Night light in Windows settings" | Looks at the screen and clicks |
+| "Stop" | Ends the running task |
+| "What skills have you learned?" | Lists them |
+| "Forget the skill open_settings" | Deletes it |
+
+**How learning works.** After a task is verified as done, it is saved to `skills/<name>/`: the steps in `skill.json`, plus a small picture of each button it clicked. Next time Jarvis looks for that picture on screen instead of asking the AI, so a window that moved a little is still handled. If the screen looks different, it goes back to looking with the AI. A similar task gets the old skill only as a hint. To forget a skill you can also delete its folder.
+
+**Limits**
+
+- Stop it with `Esc` (Windows), by pushing the mouse into a screen corner, or by saying "stop".
+- At most 25 steps or 4 minutes per task, one task at a time.
+- Steps that look destructive, public or paid wait for **Confirm** on screen. The check can miss some, so don't leave it alone with anything important.
+- It is told never to type passwords or solve CAPTCHAs, and it refuses to type into terminals and the registry editor (Windows).
+- It sees the main monitor only, and is too slow for action games.
+- Screenshots are sent to Gemini while it works, and they use your API quota. Close anything private first.
+- Skills keep the text that was typed and the area around clicked buttons, so treat `skills/` as private. It is listed in `.gitignore`.
+- Automating your own user account is against the rules of some services, Discord included. Use the bot for Discord.
+
+The model is `gemini-3.6-flash`. To use another one, set `"agent_model"` in `config/api_keys.json`.
 
 ## 🎤 Voice, camera and offline mode
 
@@ -210,7 +251,7 @@ Jarvis can manage **your own server** through a Discord bot, and message a frien
 1. Run `pip install -r requirements.txt`.
 2. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications). Under **Bot**, turn on **Server Members Intent** and **Message Content Intent**, then copy the token.
 3. Invite it with the `bot` scope and these permissions: View Channels, Send Messages, Read Message History, Manage Channels, Manage Roles.
-4. Move the bot's role above the roles it should manage.
+4. Move the bot's role above the roles it should manage. To change the server icon, also give it **Manage Server**.
 5. Add to `config/api_keys.json` (to copy the server ID, enable Developer Mode, then right-click the server):
 
 ```json
@@ -225,12 +266,13 @@ Jarvis can manage **your own server** through a Discord bot, and message a frien
 | "list my Discord channels and roles" | Shows both |
 | "create a channel called clips" | New text channel (voice channels work too) |
 | "rename clips to highlights" / "delete highlights" | Renames or deletes it |
+| "set the server icon to logo.png" | Uploads a PNG, JPG or GIF (max 8 MB) from a full path, or from Downloads, Pictures or Desktop |
 | "create a role Cubers" / "give Cubers to username" | Creates a role with no permissions, then assigns it |
 | "bot, post hello in general" | The bot sends it |
 | "when someone says hello, reply I'm busy" then "turn auto-reply on" | The bot answers DMs and mentions |
 | "message username on Discord: hi" | Typed into your desktop app from your own account |
 
-Deleting, giving roles and sending messages need your confirmation on screen.
+Changing the icon, deleting, giving roles and sending messages need your confirmation on screen.
 
 > ⚠️ Auto-reply works only as the bot, because automating a user account is against Discord's rules. Say "turn auto-reply on" again after restarting Jarvis. Never share or commit your bot token.
 
@@ -309,6 +351,7 @@ Jarvis-ai/
 ├── ui/                window, pages, 3D stage, boot intro, Hand Space, settings, theme
 ├── actions/           built-in tools (one file each)
 ├── plugins/           drop-in plugins
+├── skills/            tasks the screen agent has learned (created on first success)
 ├── core/              audio, LLM, updater, camera hub, offline mode, Hand Space feeds…
 ├── dashboard/         remote server and web page (also the speedcubing site)
 ├── android/JarvisApp/ the Android app (Kotlin)
@@ -326,6 +369,7 @@ Jarvis-ai/
 - 🔑 **Pairing key.** One-time, valid for ten minutes, then swapped for a session token. "Revoke devices" ends every session.
 - ✅ **Confirmations.** Shutdown, restart and outgoing messages need a click on the PC. A shutdown from the phone starts a 15-second countdown (`shutdown /a` cancels it).
 - 📷 **Camera features** (gestures, Hand Space, Face ID) are off until you turn them on, run locally and store no photos.
+- 🤖 **Screen agent.** It sends screenshots to Gemini only while running a task. Text on screen is treated as data, not as instructions, but that is not a guarantee against a malicious page.
 - 📴 **Offline mode** runs fully on your PC. A camera frame goes to Gemini only when you ask Jarvis to look at something.
 - 📁 **Files.** PC → phone links work for one file and expire. Keys, certificates and `api_keys.json` are never sent.
 

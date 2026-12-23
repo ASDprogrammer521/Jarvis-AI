@@ -96,6 +96,21 @@ def _call(coro_fn) -> str:
         return f"Discord error: {e}"
 
 
+def _image_path(value: str) -> Path:
+    """A full path, or a bare file name looked up in the usual folders."""
+    path = Path(value).expanduser()
+    if not path.is_file() and value and path.name == value:
+        for folder in ("Downloads", "Pictures", "Desktop"):
+            if (Path.home() / folder / value).is_file():
+                path = Path.home() / folder / value
+                break
+    if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif") or not path.is_file():
+        raise ValueError(f"no PNG, JPG or GIF image found at '{value}'")
+    if path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("the image is larger than 8 MB")
+    return path
+
+
 def _find(items, name: str, kind: str):
     key = name.strip().lstrip("#@").casefold()
     hits = [i for i in items if key in {str(getattr(i, a, "") or "").casefold() for a in ("name", "display_name", "global_name")}]
@@ -119,6 +134,8 @@ async def _do(g, action: str, name: str, new: str, text: str, user: str) -> str:
         await _find(g.channels, name, "channel").edit(name=new)
     elif action == "delete_channel":
         await _find(g.channels, name, "channel").delete()
+    elif action == "set_server_icon":
+        await g.edit(icon=_image_path(name).read_bytes())
     elif action == "create_role":
         await g.create_role(name=name, permissions=discord.Permissions.none())
     elif action == "delete_role":
@@ -161,7 +178,13 @@ def discord_control(parameters: dict, player=None) -> str:
     def run() -> str:
         return _call(lambda g: _do(g, action, p["name"], p["new_name"], p["text"], p["user"]))
 
-    if action in ("delete_channel", "delete_role", "give_role", "say", "bot_dm"):
+    if action == "set_server_icon":
+        try:
+            p["name"] = str(_image_path(p["name"]))
+        except ValueError as e:
+            return f"Discord error: {e}"
+
+    if action in ("set_server_icon", "delete_channel", "delete_role", "give_role", "say", "bot_dm"):
         detail = " | ".join(v for v in (p["name"], p["user"], p["text"]) if v)
         return confirm.request(key="discord_control", title=f"Discord: {action}?", detail=detail, run=run)
     return run()
@@ -169,12 +192,12 @@ def discord_control(parameters: dict, player=None) -> str:
 
 TOOL = {
     "name": "discord_control",
-    "description": "Manages the user's own Discord server through their bot: channels, roles, posting, bot DMs and auto-replies. To message a friend from the user's own account use send_message with platform Discord instead.",
+    "description": "Manages the user's own Discord server through their bot: server icon, channels, roles, posting, bot DMs and auto-replies. To message a friend from the user's own account use send_message with platform Discord instead.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "list | create_channel | create_voice | rename_channel | delete_channel | create_role | delete_role | give_role | take_role | say | bot_dm | autoreply_add | autoreply_remove | autoreply_on | autoreply_off | autoreply_list"},
-            "name": {"type": "STRING", "description": "Channel or role name; for autoreply the trigger word, empty means any message"},
+            "action": {"type": "STRING", "description": "list | set_server_icon | create_channel | create_voice | rename_channel | delete_channel | create_role | delete_role | give_role | take_role | say | bot_dm | autoreply_add | autoreply_remove | autoreply_on | autoreply_off | autoreply_list"},
+            "name": {"type": "STRING", "description": "Channel or role name; for set_server_icon the image path or file name; for autoreply the trigger word, empty means any message"},
             "new_name": {"type": "STRING", "description": "New channel name"},
             "text": {"type": "STRING", "description": "Message or auto-reply text"},
             "user": {"type": "STRING", "description": "Exact Discord username"},
