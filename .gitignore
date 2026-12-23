@@ -1,0 +1,9 @@
+# learned skills can contain typed text and small screen pictures
+skills/
+# secrets and local data
+config/api_keys.json
+config/certs/
+config/google_credentials.json
+config/google_token.json
+__pycache__/
+*.pyc
